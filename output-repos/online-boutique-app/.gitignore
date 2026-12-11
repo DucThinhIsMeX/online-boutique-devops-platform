@@ -1,0 +1,19 @@
+# Sensitive & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Build artifacts
+bin/
+obj/
+__pycache__/
+*.pyc
+node_modules/
+target/
