@@ -45,7 +45,7 @@
   - [5.1. Kiến trúc Giám sát & Cô lập mạng](#51-kiến-trúc-giám-sát--cô-lập-mạng)
   - [5.2. Bảo mật với Kubernetes NetworkPolicies & Tự động mở rộng tải với HPA](#52-bảo-mật-với-kubernetes-networkpolicies--tự-động-mở-rộng-tải-với-hpa)
   - [5.3. Giám sát tập trung Metrics & Logs với Prometheus, Grafana và Loki](#53-giám-sát-tập-trung-metrics--logs-với-prometheus-grafana-và-loki)
-  - [5.4. Tự động hóa Chẩn đoán Sự cố Kubernetes với AIOps (K8sGPT Operator & Google Gemini)](#54-tự-động-hóa-chẩn-đoán-sự-cố-kubernetes-với-aiops-k8sgpt-operator--google-gemini)
+  - [5.4. Bộ đôi AIOps Chẩn đoán & Điều tra Sự cố (K8sGPT Operator & HolmesGPT)](#54-bộ-đôi-aiops-chẩn-đoán--điều-tra-sự-cố-k8sgpt-operator--holmesgpt)
 - [CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN](#chương-6-kiểm-thử-đánh-giá-kết-quả--hướng-phát-triển)
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
   - [6.2. Các sự cố thực tế gặp phải & Cách khắc phục](#62-các-sự-cố-thực-tế-gặp-phải--cách-khắc-phục)
@@ -111,7 +111,8 @@ flowchart LR
             ARGO["ArgoCD\n(App-of-Apps)"]
             NODES["Worker Nodes (t3.medium / t3.large)\n11 Microservices + Redis"]
             OBS["Observability Stack\n(Prometheus + Grafana + Loki)"]
-            AIOPS["K8sGPT Operator\n(AIOps Analyzer)"]
+            AIOPS["K8sGPT Operator\n(Static Config Analyzer)"]
+            HOLMES["HolmesGPT\n(Alert-driven RCA)"]
         end
         ELB["AWS Load Balancer\n(Public Subnets)"]
     end
@@ -123,7 +124,9 @@ flowchart LR
     DH -->|"Pull Images"| NODES
     NODES -->|"Metrics & Logs"| OBS
     NODES -->|"Scan Pod/Svc/HPA"| AIOPS
+    OBS -->|"Alertmanager/Metrics/Logs"| HOLMES
     AIOPS -->|"Anonymized Prompt"| GEMINI
+    HOLMES -->|"Multi-source RCA"| GEMINI
     AIOPS -->|"ServiceMonitor Metrics"| OBS
     USER["End User"] -->|"HTTP :80"| ELB -->|"Route Traffic"| NODES
 ```
@@ -480,6 +483,7 @@ flowchart LR
 
     subgraph NS_MON["Namespace: monitoring"]
         PROM["Prometheus\n(kube-prometheus-stack)"]
+        AM["Alertmanager\n(Webhook Alerts)"]
         PROMTAIL["Promtail\n(DaemonSet)"]
         LOKI["Loki\n(Log Storage)"]
         GRAF["Grafana\n(Unified Dashboards)"]
@@ -487,7 +491,8 @@ flowchart LR
 
     subgraph NS_AIOPS["Namespace: k8sgpt-operator-system"]
         K8SGPT["K8sGPT Operator\n(k8sgpt-eks-analyzer)"]
-        RESULT["CRD Result\n(Root Cause & Fix)"]
+        HOLMES["HolmesGPT\n(Multi-source RCA)"]
+        RESULT["CRD Result\n(Config Root Cause)"]
     end
 
     GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
@@ -498,16 +503,21 @@ flowchart LR
     NP --- REDIS
 
     NS_APP -->|"Scrape /metrics"| PROM
+    PROM -->|"Firing Alerts"| AM
     NS_APP -->|"Container Logs"| PROMTAIL --> LOKI
     NS_APP -->|"Deterministic Analyzers"| K8SGPT
+    AM -->|"Webhook /api/alertmanager"| HOLMES
+    PROM -->|"Query Metrics"| HOLMES
+    LOKI -->|"Query Logs"| HOLMES
     K8SGPT -->|"Anonymize = true"| GEMINI
+    HOLMES -->|"Correlate Context"| GEMINI
     GEMINI -->|"AI Explanation"| RESULT
     K8SGPT -->|"ServiceMonitor"| PROM
     PROM --> GRAF
     LOKI --> GRAF
 ```
 
-*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart`, thu thập Metrics/Logs và chẩn đoán sự cố tự động bằng K8sGPT Operator.*
+*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart`, thu thập Metrics/Logs và bộ đôi AIOps (K8sGPT Operator + HolmesGPT).*
 
 ---
 
@@ -554,40 +564,44 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 
 ---
 
-### 5.4. Tự động hóa Chẩn đoán Sự cố Kubernetes với AIOps (K8sGPT Operator & Google Gemini)
+### 5.4. Bộ đôi AIOps Chẩn đoán & Điều tra Sự cố (K8sGPT Operator & HolmesGPT)
 
-Để giảm thời gian xử lý sự cố (MTTR — Mean Time To Resolution) trên cụm EKS, hệ thống tích hợp **K8sGPT Operator** triển khai hoàn toàn qua GitOps (`platform/aiops/` và `platform/argocd/platform-apps.yaml`):
+Để vừa phát hiện sớm lỗi cấu hình tĩnh vừa điều tra sâu nguyên nhân sự cố dựa trên dữ liệu quan sát thời gian thực (Logs + Metrics + Alerts), hệ thống triển khai song song bộ đôi **K8sGPT Operator + HolmesGPT** trong namespace `k8sgpt-operator-system` với mức tài nguyên siêu nhẹ (`requests: 50m CPU / 128Mi RAM` cho mỗi công cụ):
 
-1. **Cơ chế hoạt động 4 bước:**
-   - **Bước 1 (Deterministic Analyzers):** K8sGPT Operator quét định kỳ các tài nguyên cốt lõi (`Pod`, `Deployment`, `Service`, `Ingress`, `PersistentVolumeClaim`, `HorizontalPodAutoscaler`) để phát hiện lỗi như `ImagePullBackOff`, `CrashLoopBackOff`, `Pending` hoặc sai lệch `Service` selector.
-   - **Bước 2 (Ẩn danh hóa dữ liệu — `anonymize: true`):** Trước khi gửi ngữ cảnh lỗi ra bên ngoài cụm, Operator tự động che giấu tên Pod, địa chỉ IP và thông tin nhạy cảm để đảm bảo bảo mật dữ liệu vận hành.
-   - **Bước 3 (Phân tích bằng Google Gemini):** Ngữ cảnh đã ẩn danh được gửi tới model **`gemini-2.5-flash`** (qua Secret `k8sgpt-secret` tạo bằng CLI, không lưu cứng trong Git) để sinh ra phân tích nguyên nhân gốc rễ và câu lệnh/bước khắc phục cụ thể.
-   - **Bước 4 (Lưu trữ CRD `Result` & Xuất Metrics):** Kết quả được lưu dưới dạng Kubernetes Custom Resource `Result` (`kubectl get results -n k8sgpt-operator-system`) và xuất số lượng lỗi qua `ServiceMonitor` (`release: kube-prometheus-stack`) để **Prometheus** thu thập và hiển thị lên **Grafana**.
+| Tiêu chí so sánh | K8sGPT Operator | HolmesGPT (Robusta) |
+| :--- | :--- | :--- |
+| **Phương thức hoạt động** | **Proactive Static/Config Analysis** (quét cấu hình cụm định kỳ). | **Alert-driven Multi-source RCA** (điều tra theo cảnh báo & truy vấn). |
+| **Nguồn dữ liệu đầu vào** | Trạng thái & cấu hình K8s (`Pod`, `Deployment`, `Service`, `Ingress`, `PVC`, `HPA`). | **Alertmanager Webhook**, **Prometheus Metrics**, **Loki Logs** và `kubernetes/core`. |
+| **Bài toán giải quyết tốt nhất** | `ImagePullBackOff`, `Pending`, sai selector Service, PVC chưa bind. | Tăng độ trễ dịch vụ, `CrashLoopBackOff` kèm stack trace trong log, `HighCPU` / `TargetDown`. |
+| **Đầu ra kết quả** | CRD `Result` (`kubectl get results`) + `ServiceMonitor` metrics. | Báo cáo phân tích nguyên nhân gốc rễ qua Webhook / API `/api/chat` / CLI. |
 
-2. **Tối ưu tài nguyên cho node `t3.medium` (`platform/aiops/k8sgpt-values.yaml` & `k8sgpt-cr.yaml`):**
+1. **K8sGPT Operator (`platform/aiops/k8sgpt-cr.yaml` & `k8sgpt-values.yaml`):**
+   - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymize: true`) → gửi sang `gemini-2.5-flash` (qua `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
+
+2. **HolmesGPT (`platform/aiops/holmesgpt-values.yaml`):**
+   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100`, và mở endpoint `http://holmesgpt.k8sgpt-operator-system.svc.cluster.local:8080/api/alertmanager` để tiếp nhận webhook cảnh báo từ Alertmanager:
 
 ```yaml
-apiVersion: core.k8sgpt.ai/v1alpha1
-kind: K8sGPT
-metadata:
-  name: k8sgpt-eks-analyzer
-  namespace: k8sgpt-operator-system
-spec:
-  ai:
+additionalEnvVars:
+  - name: MODEL
+    value: "gemini/gemini-2.5-flash"
+  - name: GEMINI_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: holmesgpt-secret
+        key: api-key
+
+toolsets:
+  kubernetes/core:
     enabled: true
-    model: gemini-2.5-flash
-    backend: google
-    secret:
-      name: k8sgpt-secret
-      key: api-key
-    anonymize: true
-  filters:
-    - Pod
-    - Deployment
-    - Service
-    - Ingress
-    - PersistentVolumeClaim
-    - HorizontalPodAutoscaler
+  prometheus/metrics:
+    enabled: true
+    config:
+      prometheus_url: "http://prometheus-prometheus.monitoring.svc.cluster.local:9090"
+  loki/logs:
+    enabled: true
+    config:
+      loki_url: "http://loki.monitoring.svc.cluster.local:3100"
 ```
 
 ---
@@ -605,10 +619,9 @@ spec:
    - Service `loadgenerator` sử dụng Locust chạy tự động với `USERS=10`, `RATE=1`, liên tục giả lập hành vi người dùng (xem sản phẩm, đổi tiền tệ, thêm vào giỏ hàng, thanh toán).
    - Quan sát thông số CPU/RAM trên Grafana và kiểm tra `kubectl get hpa -n online-boutique` để xác nhận HPA phản hồi đúng ngưỡng `70%` CPU.
 
-3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps (Fault Injection Test):**
-   - **Bước 1:** Tạo Secret chứa Google Gemini API Key trong namespace `k8sgpt-operator-system` bằng CLI (`kubectl create secret generic k8sgpt-secret --from-literal=api-key=<GEMINI_API_KEY> -n k8sgpt-operator-system`).
-   - **Bước 2:** Giả lập sự cố `ImagePullBackOff` bằng cách chạy Pod sai tên image: `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique`.
-   - **Bước 3:** Kiểm tra phản hồi chẩn đoán tự động từ Google Gemini qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml` (xác nhận K8sGPT chỉ ra đúng lỗi pull image và đề xuất kiểm tra tên image/tag trên Docker Hub), sau đó xóa Pod test.
+3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps (Fault Injection & Multi-source RCA):**
+   - **K8sGPT (Fault Injection Test):** Tạo Secret `k8sgpt-secret`, chạy Pod lỗi `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique` và kiểm tra kết quả phân tích `ImagePullBackOff` qua `kubectl get results -n k8sgpt-operator-system -o yaml`, sau đó xóa Pod test.
+   - **HolmesGPT (Multi-source RCA Test):** Tạo Secret `holmesgpt-secret`, gửi truy vấn điều tra đa nguồn tới API `/api/chat` (hoặc kích hoạt cảnh báo `KubePodCrashLooping` từ Alertmanager) với câu hỏi *"Tại sao service checkoutservice bị tăng độ trễ hoặc restart?"* để xác nhận HolmesGPT tự động kết hợp **Loki Logs**, **Prometheus Metrics** và **Kubernetes Events** đưa ra kết luận nguyên nhân gốc rễ qua `gemini/gemini-2.5-flash`.
 
 ---
 
@@ -666,3 +679,4 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 6. **Hình P.6:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM/Network) từ Prometheus và Logs từ Loki.
 7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
 8. **Hình P.8:** Kết quả chẩn đoán sự cố tự động của **K8sGPT Operator + Google Gemini** qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml`.
+9. **Hình P.9:** Kết quả điều tra nguyên nhân gốc rễ đa nguồn (Alertmanager + Prometheus + Loki) của **HolmesGPT** khi phân tích sự cố dịch vụ.
