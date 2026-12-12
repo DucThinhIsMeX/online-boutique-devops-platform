@@ -45,6 +45,7 @@
   - [5.1. Kiến trúc Giám sát & Cô lập mạng](#51-kiến-trúc-giám-sát--cô-lập-mạng)
   - [5.2. Bảo mật với Kubernetes NetworkPolicies & Tự động mở rộng tải với HPA](#52-bảo-mật-với-kubernetes-networkpolicies--tự-động-mở-rộng-tải-với-hpa)
   - [5.3. Giám sát tập trung Metrics & Logs với Prometheus, Grafana và Loki](#53-giám-sát-tập-trung-metrics--logs-với-prometheus-grafana-và-loki)
+  - [5.4. Tự động hóa Chẩn đoán Sự cố Kubernetes với AIOps (K8sGPT Operator & Google Gemini)](#54-tự-động-hóa-chẩn-đoán-sự-cố-kubernetes-với-aiops-k8sgpt-operator--google-gemini)
 - [CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN](#chương-6-kiểm-thử-đánh-giá-kết-quả--hướng-phát-triển)
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
   - [6.2. Các sự cố thực tế gặp phải & Cách khắc phục](#62-các-sự-cố-thực-tế-gặp-phải--cách-khắc-phục)
@@ -88,6 +89,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 - **GitOps & ArgoCD:** Phương pháp lấy **Git làm nguồn chân lý duy nhất (Single Source of Truth)**. Thay vì CI dùng `kubectl apply` đẩy thẳng vào cluster (Push-based, dễ lộ kubeconfig), ArgoCD chạy bên trong EKS sẽ chủ động kéo cấu hình từ Git (Pull-based), phát hiện lệch trạng thái (`OutOfSync`) và đồng bộ hóa an toàn.
 - **DevSecOps với Trivy:** Tích hợp kiểm tra bảo mật ngay trong giai đoạn CI (`aquasecurity/trivy-action`), quét các thư viện hệ điều hành và dependencies bên trong Docker image để phát hiện CVE mức `HIGH` / `CRITICAL` trước khi cho phép đẩy lên Registry.
 - **Observability (Prometheus, Grafana, Loki):** Kết hợp bộ ba trụ cột giám sát: **Prometheus** thu thập chỉ số (Metrics) theo mô hình pull, **Loki + Promtail** thu thập nhật ký (Logs) từ các Pod, và **Grafana** trực quan hóa hợp nhất trên một giao diện Dashboard.
+- **AIOps trong vận hành Kubernetes (K8sGPT Operator & LLM):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-2.5-flash`) kết hợp các bộ phân tích xác định (Deterministic Analyzers) để tự động phát hiện, ẩn danh hóa dữ liệu cụm (`anonymize: true`) và giải thích nguyên nhân gốc rễ (Root Cause Analysis) cùng hướng khắc phục cho các sự cố Pod/Deployment/Service/HPA theo thời gian thực.
 
 ---
 
@@ -109,14 +111,20 @@ flowchart LR
             ARGO["ArgoCD\n(App-of-Apps)"]
             NODES["Worker Nodes (t3.medium / t3.large)\n11 Microservices + Redis"]
             OBS["Observability Stack\n(Prometheus + Grafana + Loki)"]
+            AIOPS["K8sGPT Operator\n(AIOps Analyzer)"]
         end
         ELB["AWS Load Balancer\n(Public Subnets)"]
     end
+
+    GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
 
     GITOPS_REPO -->|"Pull & Sync"| ARGO
     ARGO -->|"Deploy & Self-Heal"| NODES
     DH -->|"Pull Images"| NODES
     NODES -->|"Metrics & Logs"| OBS
+    NODES -->|"Scan Pod/Svc/HPA"| AIOPS
+    AIOPS -->|"Anonymized Prompt"| GEMINI
+    AIOPS -->|"ServiceMonitor Metrics"| OBS
     USER["End User"] -->|"HTTP :80"| ELB -->|"Route Traffic"| NODES
 ```
 
@@ -477,6 +485,13 @@ flowchart LR
         GRAF["Grafana\n(Unified Dashboards)"]
     end
 
+    subgraph NS_AIOPS["Namespace: k8sgpt-operator-system"]
+        K8SGPT["K8sGPT Operator\n(k8sgpt-eks-analyzer)"]
+        RESULT["CRD Result\n(Root Cause & Fix)"]
+    end
+
+    GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
+
     CART -->|"Allow TCP :6379"| REDIS
     OTHER -.->|"BLOCKED by NetworkPolicy"| REDIS
     FE -.->|"BLOCKED by NetworkPolicy"| REDIS
@@ -484,11 +499,15 @@ flowchart LR
 
     NS_APP -->|"Scrape /metrics"| PROM
     NS_APP -->|"Container Logs"| PROMTAIL --> LOKI
+    NS_APP -->|"Deterministic Analyzers"| K8SGPT
+    K8SGPT -->|"Anonymize = true"| GEMINI
+    GEMINI -->|"AI Explanation"| RESULT
+    K8SGPT -->|"ServiceMonitor"| PROM
     PROM --> GRAF
     LOKI --> GRAF
 ```
 
-*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart` và luồng thu thập Metrics & Logs tập trung.*
+*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart`, thu thập Metrics/Logs và chẩn đoán sự cố tự động bằng K8sGPT Operator.*
 
 ---
 
@@ -535,6 +554,44 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 
 ---
 
+### 5.4. Tự động hóa Chẩn đoán Sự cố Kubernetes với AIOps (K8sGPT Operator & Google Gemini)
+
+Để giảm thời gian xử lý sự cố (MTTR — Mean Time To Resolution) trên cụm EKS, hệ thống tích hợp **K8sGPT Operator** triển khai hoàn toàn qua GitOps (`platform/aiops/` và `platform/argocd/platform-apps.yaml`):
+
+1. **Cơ chế hoạt động 4 bước:**
+   - **Bước 1 (Deterministic Analyzers):** K8sGPT Operator quét định kỳ các tài nguyên cốt lõi (`Pod`, `Deployment`, `Service`, `Ingress`, `PersistentVolumeClaim`, `HorizontalPodAutoscaler`) để phát hiện lỗi như `ImagePullBackOff`, `CrashLoopBackOff`, `Pending` hoặc sai lệch `Service` selector.
+   - **Bước 2 (Ẩn danh hóa dữ liệu — `anonymize: true`):** Trước khi gửi ngữ cảnh lỗi ra bên ngoài cụm, Operator tự động che giấu tên Pod, địa chỉ IP và thông tin nhạy cảm để đảm bảo bảo mật dữ liệu vận hành.
+   - **Bước 3 (Phân tích bằng Google Gemini):** Ngữ cảnh đã ẩn danh được gửi tới model **`gemini-2.5-flash`** (qua Secret `k8sgpt-secret` tạo bằng CLI, không lưu cứng trong Git) để sinh ra phân tích nguyên nhân gốc rễ và câu lệnh/bước khắc phục cụ thể.
+   - **Bước 4 (Lưu trữ CRD `Result` & Xuất Metrics):** Kết quả được lưu dưới dạng Kubernetes Custom Resource `Result` (`kubectl get results -n k8sgpt-operator-system`) và xuất số lượng lỗi qua `ServiceMonitor` (`release: kube-prometheus-stack`) để **Prometheus** thu thập và hiển thị lên **Grafana**.
+
+2. **Tối ưu tài nguyên cho node `t3.medium` (`platform/aiops/k8sgpt-values.yaml` & `k8sgpt-cr.yaml`):**
+
+```yaml
+apiVersion: core.k8sgpt.ai/v1alpha1
+kind: K8sGPT
+metadata:
+  name: k8sgpt-eks-analyzer
+  namespace: k8sgpt-operator-system
+spec:
+  ai:
+    enabled: true
+    model: gemini-2.5-flash
+    backend: google
+    secret:
+      name: k8sgpt-secret
+      key: api-key
+    anonymize: true
+  filters:
+    - Pod
+    - Deployment
+    - Service
+    - Ingress
+    - PersistentVolumeClaim
+    - HorizontalPodAutoscaler
+```
+
+---
+
 ## CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN
 
 ### 6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)
@@ -547,6 +604,11 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 2. **Kiểm thử chịu tải (`loadgenerator`):**
    - Service `loadgenerator` sử dụng Locust chạy tự động với `USERS=10`, `RATE=1`, liên tục giả lập hành vi người dùng (xem sản phẩm, đổi tiền tệ, thêm vào giỏ hàng, thanh toán).
    - Quan sát thông số CPU/RAM trên Grafana và kiểm tra `kubectl get hpa -n online-boutique` để xác nhận HPA phản hồi đúng ngưỡng `70%` CPU.
+
+3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps (Fault Injection Test):**
+   - **Bước 1:** Tạo Secret chứa Google Gemini API Key trong namespace `k8sgpt-operator-system` bằng CLI (`kubectl create secret generic k8sgpt-secret --from-literal=api-key=<GEMINI_API_KEY> -n k8sgpt-operator-system`).
+   - **Bước 2:** Giả lập sự cố `ImagePullBackOff` bằng cách chạy Pod sai tên image: `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique`.
+   - **Bước 3:** Kiểm tra phản hồi chẩn đoán tự động từ Google Gemini qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml` (xác nhận K8sGPT chỉ ra đúng lỗi pull image và đề xuất kiểm tra tên image/tag trên Docker Hub), sau đó xóa Pod test.
 
 ---
 
@@ -603,3 +665,4 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 5. **Hình P.5:** Cấu hình **GitHub Environments** (`development` và `production` có Required Reviewers) cùng lịch sử chạy workflow `promote-prod.yaml`.
 6. **Hình P.6:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM/Network) từ Prometheus và Logs từ Loki.
 7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
+8. **Hình P.8:** Kết quả chẩn đoán sự cố tự động của **K8sGPT Operator + Google Gemini** qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml`.
