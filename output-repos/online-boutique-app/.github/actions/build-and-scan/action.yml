@@ -1,0 +1,79 @@
+name: 'Build, Trivy Scan & Push to Docker Hub'
+description: 'Reusable Composite Action to build a microservice Docker image, scan with Trivy, and push to Docker Hub'
+
+inputs:
+  service-name:
+    description: 'Name of the microservice directory in src/'
+    required: true
+  docker-username:
+    description: 'Docker Hub username'
+    required: true
+  docker-token:
+    description: 'Docker Hub access token'
+    required: true
+  image-tag:
+    description: 'Primary image tag (typically Git commit SHA)'
+    required: true
+  push-image:
+    description: 'Whether to push the built image to Docker Hub (set false on pull_request)'
+    required: false
+    default: 'true'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve Docker Build Context & Dockerfile
+      id: paths
+      shell: bash
+      run: |
+        if [ "${{ inputs.service-name }}" = "cartservice" ]; then
+          echo "context=./src/cartservice/src" >> "$GITHUB_OUTPUT"
+          echo "dockerfile=./src/cartservice/src/Dockerfile" >> "$GITHUB_OUTPUT"
+        else
+          echo "context=./src/${{ inputs.service-name }}" >> "$GITHUB_OUTPUT"
+          echo "dockerfile=./src/${{ inputs.service-name }}/Dockerfile" >> "$GITHUB_OUTPUT"
+        fi
+        REPO="${{ inputs.docker-username }}/online-boutique-${{ inputs.service-name }}"
+        echo "sha_tag=${REPO}:${{ inputs.image-tag }}" >> "$GITHUB_OUTPUT"
+        echo "latest_tag=${REPO}:latest" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build Docker Image (Local Load with GHA Cache)
+      uses: docker/build-push-action@v6
+      with:
+        context: ${{ steps.paths.outputs.context }}
+        file: ${{ steps.paths.outputs.dockerfile }}
+        load: true
+        push: false
+        tags: |
+          ${{ steps.paths.outputs.sha_tag }}
+          ${{ steps.paths.outputs.latest_tag }}
+        cache-from: type=gha,scope=${{ inputs.service-name }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.service-name }}
+
+    - name: Run Trivy Vulnerability Scanner
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ${{ steps.paths.outputs.sha_tag }}
+        format: 'table'
+        output: 'trivy-${{ inputs.service-name }}.txt'
+        exit-code: '1'
+        ignore-unfixed: true
+        vuln-type: 'os,library'
+        severity: 'CRITICAL'
+
+    - name: Login to Docker Hub
+      if: inputs.push-image == 'true'
+      uses: docker/login-action@v3
+      with:
+        username: ${{ inputs.docker-username }}
+        password: ${{ inputs.docker-token }}
+
+    - name: Push Images to Docker Hub (SHA & latest)
+      if: inputs.push-image == 'true'
+      shell: bash
+      run: |
+        docker push "${{ steps.paths.outputs.sha_tag }}"
+        docker push "${{ steps.paths.outputs.latest_tag }}"

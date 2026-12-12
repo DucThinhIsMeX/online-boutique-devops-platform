@@ -1,0 +1,86 @@
+name: CD - Promote Dev to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to promote to Prod (use "from-dev" to sync current tags from overlays/dev)'
+        required: true
+        default: 'from-dev'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_NAMESPACE: ducthinhahihi
+
+jobs:
+  promote-to-prod:
+    name: Promote Image Tags to Production
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout GitOps Repository
+        uses: actions/checkout@v4
+        with:
+          repository: ducthinhahihi/online-boutique-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops-repo
+          ref: main
+
+      - name: Setup Kustomize
+        uses: imorente/setup-kustomize@v2
+        with:
+          kustomize-version: '5.5.0'
+
+      - name: Sync Image Tags to Prod Overlay
+        working-directory: gitops-repo/apps/online-boutique
+        run: |
+          SERVICES=(
+            adservice
+            cartservice
+            checkoutservice
+            currencyservice
+            emailservice
+            frontend
+            loadgenerator
+            paymentservice
+            productcatalogservice
+            recommendationservice
+            shippingservice
+          )
+
+          if [ "${{ inputs.image_tag }}" = "from-dev" ]; then
+            echo "Syncing image tags from overlays/dev/kustomization.yaml to overlays/prod/kustomization.yaml..."
+            for svc in "${SERVICES[@]}"; do
+              TAG=$(yq -r ".images[] | select(.name == \"online-boutique/${svc}\") | .newTag" overlays/dev/kustomization.yaml)
+              if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
+                NEW_IMAGE="${{ env.DOCKERHUB_NAMESPACE }}/online-boutique-${svc}:${TAG}"
+                echo "Promoting online-boutique/${svc} -> ${NEW_IMAGE}"
+                (cd overlays/prod && kustomize edit set image "online-boutique/${svc}=${NEW_IMAGE}")
+              fi
+            done
+          else
+            echo "Promoting all services to explicit tag: ${{ inputs.image_tag }}"
+            for svc in "${SERVICES[@]}"; do
+              NEW_IMAGE="${{ env.DOCKERHUB_NAMESPACE }}/online-boutique-${svc}:${{ inputs.image_tag }}"
+              (cd overlays/prod && kustomize edit set image "online-boutique/${svc}=${NEW_IMAGE}")
+            done
+          fi
+
+      - name: Commit & Push Prod GitOps Changes
+        working-directory: gitops-repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet; then
+            echo "Production overlay is already up to date."
+            exit 0
+          fi
+
+          git add apps/online-boutique/overlays/prod/kustomization.yaml
+          git commit -m "chore(gitops): promote image tags to prod (${{ inputs.image_tag }}) [skip ci]"
+          git pull --rebase origin main
+          git push origin main

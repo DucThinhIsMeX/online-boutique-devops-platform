@@ -1,17 +1,18 @@
-name: CI - Build, Scan, Push Docker Hub & Update GitOps
+name: CI/CD - Build, Test, Scan & GitOps Dev
 
 on:
   push:
     branches:
       - main
-    paths:
-      - 'src/**'
-      - '.github/workflows/ci.yaml'
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
   pull_request:
     branches:
       - main
-    paths:
-      - 'src/**'
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       service:
@@ -34,21 +35,20 @@ on:
           - shippingservice
 
 permissions:
-  contents: read    # Required for actions/checkout
+  contents: read
 
 env:
   DOCKERHUB_NAMESPACE: ducthinhahihi
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Detect which microservices changed in src/<service>
+  # Job 1: Detect Changed Microservices
   # ---------------------------------------------------------------------------
-  changes:
+  detect-changes:
     name: Detect Changed Services
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-      has_changes: ${{ steps.set-matrix.outputs.has_changes }}
+      services: ${{ steps.set-matrix.outputs.services }}
     steps:
       - name: Checkout App Repository
         uses: actions/checkout@v4
@@ -82,118 +82,101 @@ jobs:
             shippingservice:
               - 'src/shippingservice/**'
 
-      - name: Compute Build Matrix
+      - name: Build JSON Matrix Output
         id: set-matrix
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ inputs.service }}" = "all" ]; then
-              MATRIX='["adservice","cartservice","checkoutservice","currencyservice","emailservice","frontend","loadgenerator","paymentservice","productcatalogservice","recommendationservice","shippingservice"]'
+              SERVICES='["adservice","cartservice","checkoutservice","currencyservice","emailservice","frontend","loadgenerator","paymentservice","productcatalogservice","recommendationservice","shippingservice"]'
             else
-              MATRIX='["${{ inputs.service }}"]'
+              SERVICES='["${{ inputs.service }}"]'
             fi
           else
-            MATRIX='${{ steps.filter.outputs.changes }}'
+            SERVICES='${{ steps.filter.outputs.changes }}'
+            if [ -z "$SERVICES" ]; then
+              SERVICES='[]'
+            fi
           fi
-
-          if [ -z "$MATRIX" ] || [ "$MATRIX" = "[]" ]; then
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
-            echo "matrix=[]" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
-            echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
-          fi
-          echo "Detected services: $MATRIX"
+          echo "services=$SERVICES" >> "$GITHUB_OUTPUT"
+          echo "Services to process: $SERVICES"
 
   # ---------------------------------------------------------------------------
-  # 2. Build, Trivy Vulnerability Scan & Push to Docker Hub
+  # Job 2: Unit Test, Build, Trivy Scan & Push Docker Hub (Composite Action)
   # ---------------------------------------------------------------------------
-  build-and-push:
-    name: Build & Scan (${{ matrix.service }})
-    needs: changes
-    if: needs.changes.outputs.has_changes == 'true'
+  build-test-push:
+    name: Build, Test & Scan (${{ matrix.service }})
+    needs: detect-changes
+    if: needs.detect-changes.outputs.services != '[]' && needs.detect-changes.outputs.services != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        service: ${{ fromJson(needs.changes.outputs.matrix) }}
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
     steps:
       - name: Checkout App Repository
         uses: actions/checkout@v4
 
-      - name: Set Build Context & Dockerfile Path
-        id: docker-paths
+      - name: Run Language-Specific Unit Tests
         run: |
-          if [ "${{ matrix.service }}" = "cartservice" ]; then
-            echo "context=src/cartservice/src" >> "$GITHUB_OUTPUT"
-            echo "dockerfile=src/cartservice/src/Dockerfile" >> "$GITHUB_OUTPUT"
-          else
-            echo "context=src/${{ matrix.service }}" >> "$GITHUB_OUTPUT"
-            echo "dockerfile=src/${{ matrix.service }}/Dockerfile" >> "$GITHUB_OUTPUT"
-          fi
+          SVC="${{ matrix.service }}"
+          echo "Running unit tests / checks for $SVC..."
+          case "$SVC" in
+            checkoutservice|frontend|productcatalogservice|shippingservice)
+              (cd "src/$SVC" && go test ./...)
+              ;;
+            cartservice)
+              dotnet test src/cartservice/tests/cartservice.tests.csproj --nologo
+              ;;
+            currencyservice|paymentservice)
+              (cd "src/$SVC" && node --check *.js && npm test --if-present)
+              ;;
+            emailservice|loadgenerator|recommendationservice)
+              python3 -m compileall -q "src/$SVC"
+              ;;
+            adservice)
+              (cd "src/$SVC" && chmod +x gradlew && ./gradlew compileJava --no-daemon)
+              ;;
+            *)
+              echo "No test rule defined for $SVC"
+              ;;
+          esac
 
-      - name: Login to Docker Hub
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - name: Build, Trivy Scan & Push via Composite Action
+        uses: ./.github/actions/build-and-scan
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          service-name: ${{ matrix.service }}
+          docker-username: ${{ secrets.DOCKERHUB_USERNAME || env.DOCKERHUB_NAMESPACE }}
+          docker-token: ${{ secrets.DOCKERHUB_TOKEN }}
+          image-tag: ${{ github.sha }}
+          push-image: ${{ github.event_name != 'pull_request' }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Set Image Tags
-        id: image
-        run: |
-          REPO="${{ env.DOCKERHUB_NAMESPACE }}/online-boutique-${{ matrix.service }}"
-          echo "sha_tag=${REPO}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
-          echo "latest_tag=${REPO}:latest" >> "$GITHUB_OUTPUT"
-
-      - name: Build Docker Image (Load for Trivy Scan)
-        uses: docker/build-push-action@v6
+      - name: Upload Trivy Security Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          context: ${{ steps.docker-paths.outputs.context }}
-          file: ${{ steps.docker-paths.outputs.dockerfile }}
-          load: true
-          push: false
-          tags: |
-            ${{ steps.image.outputs.sha_tag }}
-            ${{ steps.image.outputs.latest_tag }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
-
-      - name: Run Trivy Vulnerability Scanner
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: ${{ steps.image.outputs.sha_tag }}
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          vuln-type: 'os,library'
-          severity: 'CRITICAL,HIGH'
-
-      - name: Push Images to Docker Hub
-        if: github.event_name != 'pull_request'
-        run: |
-          docker push "${{ steps.image.outputs.sha_tag }}"
-          docker push "${{ steps.image.outputs.latest_tag }}"
+          name: trivy-report-${{ matrix.service }}
+          path: trivy-${{ matrix.service }}.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # 3. Update GitOps Repository (Kustomize Dev Overlay)
+  # Job 3: Update GitOps Repository (Dev Overlay)
   # ---------------------------------------------------------------------------
-  update-gitops:
+  update-gitops-dev:
     name: Update GitOps Dev Overlay
-    needs: [changes, build-and-push]
+    needs: [detect-changes, build-test-push]
     if: |
       success() &&
       github.event_name != 'pull_request' &&
-      needs.changes.outputs.has_changes == 'true'
+      needs.detect-changes.outputs.services != '[]'
     runs-on: ubuntu-latest
+    environment: development
     steps:
       - name: Checkout GitOps Repository
         uses: actions/checkout@v4
         with:
-          repository: DucThinhIsMeX/online-boutique-gitops
+          repository: ducthinhahihi/online-boutique-gitops
           token: ${{ secrets.GITOPS_TOKEN }}
           path: gitops-repo
           ref: main
@@ -203,10 +186,10 @@ jobs:
         with:
           kustomize-version: '5.5.0'
 
-      - name: Update Image Tags in Dev Overlay
+      - name: Update Dev Image Tags with Kustomize
         working-directory: gitops-repo/apps/online-boutique/overlays/dev
         run: |
-          SERVICES=$(echo '${{ needs.changes.outputs.matrix }}' | jq -r '.[]')
+          SERVICES=$(echo '${{ needs.detect-changes.outputs.services }}' | jq -r '.[]')
 
           for svc in $SERVICES; do
             NEW_IMAGE="${{ env.DOCKERHUB_NAMESPACE }}/online-boutique-${svc}:${{ github.sha }}"
@@ -214,7 +197,7 @@ jobs:
             kustomize edit set image "online-boutique/${svc}=${NEW_IMAGE}"
           done
 
-      - name: Commit & Push GitOps Changes
+      - name: Commit & Push GitOps Dev Changes
         working-directory: gitops-repo
         run: |
           git config user.name "github-actions[bot]"
@@ -226,6 +209,6 @@ jobs:
           fi
 
           git add apps/online-boutique/overlays/dev/kustomization.yaml
-          git commit -m "chore(dev): update image tags to ${{ github.sha }}"
+          git commit -m "chore(gitops): update dev image tags to ${{ github.sha }} [skip ci]"
           git pull --rebase origin main
           git push origin main

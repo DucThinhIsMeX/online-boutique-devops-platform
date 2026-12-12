@@ -21,14 +21,18 @@ online-boutique-app/
 │   ├── recommendationservice/  # Python (gRPC :8080)
 │   └── shippingservice/        # Go (gRPC :50051)
 ├── .github/
+│   ├── actions/
+│   │   └── build-and-scan/
+│   │       └── action.yml      # Composite Action (Buildx, Trivy Scan, Docker Hub Push)
 │   └── workflows/
-│       └── ci.yaml             # CI Pipeline (Path-filter, Trivy, Docker Hub Push, GitOps update)
+│       ├── ci-cd.yaml          # CI/CD Pipeline (Path-filter, Unit Test, Scan, Dev GitOps)
+│       └── promote-prod.yaml   # CD Promote từ Dev lên Production (Required Reviewers)
 └── README.md
 ```
 
 ---
 
-## 2. Luồng hoạt động của CI Pipeline (`.github/workflows/ci.yaml`)
+## 2. Luồng hoạt động của CI/CD Pipeline (`.github/workflows/ci-cd.yaml` & `promote-prod.yaml`)
 
 Pipeline chạy khi có `push` vào nhánh `main` (thay đổi trong `src/**` hoặc `ci.yaml`), `pull_request` vào `main`, hoặc chạy thủ công qua `workflow_dispatch`:
 
