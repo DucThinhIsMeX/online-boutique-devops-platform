@@ -39,8 +39,8 @@
   - [3.3. Cấu trúc Module Terraform (`vpc`, `eks`) & Tối ưu phân quyền AWS Academy (`LabRole`)](#33-cấu-trúc-module-terraform-vpc-eks--tối-ưu-phân-quyền-aws-academy-labrole)
 - [CHƯƠNG 4: XÂY DỰNG PIPELINE CI/CD & TỰ ĐỘNG HÓA TRIỂN KHAI GITOPS](#chương-4-xây-dựng-pipeline-cicd--tự-động-hóa-triển-khai-gitops)
   - [4.1. Luồng hoạt động CI/CD Cross-Repo](#41-luồng-hoạt-động-cicd-cross-repo)
-  - [4.2. Tối ưu hóa GitHub Actions với Path Filtering & Quét lỗ hổng bảo mật bằng Trivy](#42-tối-ưu-hóa-github-actions-với-path-filtering--quét-lỗ-hổng-bảo-mật-bằng-trivy)
-  - [4.3. Quản lý cấu hình đa môi trường (`dev`, `prod`) với Kustomize & Triển khai tự động qua ArgoCD](#43-quản-lý-cấu-hình-đa-môi-trường-dev-prod-với-kustomize--triển-khai-tự-động-qua-argocd)
+  - [4.2. Kiến trúc Composite Action & Tối ưu Workflow chính (`.github/workflows/ci-cd.yaml`)](#42-kiến-trúc-composite-action--tối-ưu-workflow-chính-githubworkflowsci-cdyaml)
+  - [4.3. Quản lý đa môi trường với Kustomize, Promote Production & ArgoCD](#43-quản-lý-đa-môi-trường-với-kustomize-promote-production--argocd)
 - [CHƯƠNG 5: VẬN HÀNH, BẢO MẬT & GIÁM SÁT HỆ THỐNG (DEVSECOPS & OBSERVABILITY)](#chương-5-vận-hành-bảo-mật--giám-sát-hệ-thống-devsecops--observability)
   - [5.1. Kiến trúc Giám sát & Cô lập mạng](#51-kiến-trúc-giám-sát--cô-lập-mạng)
   - [5.2. Bảo mật với Kubernetes NetworkPolicies & Tự động mở rộng tải với HPA](#52-bảo-mật-với-kubernetes-networkpolicies--tự-động-mở-rộng-tải-với-hpa)
@@ -330,73 +330,108 @@ resource "aws_eks_node_group" "this" {
 sequenceDiagram
     autonumber
     actor Dev as Developer
-    participant AppRepo as GitHub: online-boutique-app
-    participant GHA as GitHub Actions CI
-    participant Trivy as Trivy Scanner
-    participant DH as Docker Hub
-    participant GitOpsRepo as GitHub: online-boutique-gitops
-    participant Argo as ArgoCD (EKS)
-    participant EKS as EKS Pods
+    participant AppRepo as "GitHub: online-boutique-app"
+    participant GHA as "GitHub Actions (ci-cd / promote-prod)"
+    participant Action as "Composite Action: build-and-scan"
+    participant Trivy as "Trivy Scanner & Artifacts"
+    participant DH as "Docker Hub"
+    participant GitOpsRepo as "GitHub: online-boutique-gitops"
+    participant Argo as "ArgoCD (EKS)"
 
-    Dev->>AppRepo: git push (src/frontend/...)
-    AppRepo->>GHA: Kích hoạt workflow ci.yaml
-    GHA->>GHA: dorny/paths-filter phát hiện chỉ frontend thay đổi
-    GHA->>GHA: Build Docker image (load: true)
-    GHA->>Trivy: Quét lỗ hổng CRITICAL/HIGH
-    alt Phát hiện CVE nghiêm trọng
-        Trivy-->>GHA: Exit code 1 (Pipeline Fail)
-    else An toàn
-        Trivy-->>GHA: Pass
-        GHA->>DH: Push tag SHA & latest
-        GHA->>GitOpsRepo: Checkout bằng GITOPS_TOKEN
-        GHA->>GitOpsRepo: kustomize edit set image & git push
-        Argo->>GitOpsRepo: Phát hiện commit mới (OutOfSync)
-        Argo->>EKS: Pull image mới từ Docker Hub & Rolling Update
+    Dev->>AppRepo: git push / pull_request (src/frontend/...)
+    AppRepo->>GHA: Kích hoạt ci-cd.yaml (detect-changes)
+    GHA->>GHA: dorny/paths-filter xuất matrix services
+    GHA->>GHA: Chạy Unit Test theo ngôn ngữ
+    GHA->>Action: Gọi ./.github/actions/build-and-scan
+    Action->>Action: Docker Buildx (load: true, GHA cache)
+    Action->>Trivy: Quét CVE CRITICAL & xuất trivy-frontend.txt
+    Trivy-->>GHA: Upload GitHub Artifact (retention 14 ngày)
+
+    alt "pull_request (Chỉ kiểm tra chất lượng PR)"
+        GHA-->>Dev: Báo kết quả Test & Trivy (không push image)
+    else "push main / workflow_dispatch"
+        Action->>DH: Push tag Git SHA & latest
+        GHA->>GitOpsRepo: Job update-gitops-dev (env: development)
+        GitOpsRepo->>Argo: ArgoCD sync tự động lên online-boutique-dev
+        Dev->>GHA: Chạy thủ công promote-prod.yaml (env: production)
+        Note over GHA: Chờ Required Reviewers phê duyệt
+        GHA->>GitOpsRepo: Đồng bộ tag từ overlays/dev sang overlays/prod
+        GitOpsRepo->>Argo: ArgoCD Rolling Update lên online-boutique (Prod)
     end
 ```
 
-*Hình 4.1: Sequence Diagram mô tả chi tiết luồng CI/CD Cross-Repo và GitOps.*
+*Hình 4.1: Sequence Diagram mô tả luồng CI/CD với Composite Action, Trivy Artifact, phân nhánh PR/Push và Promote lên Production.*
 
 ---
 
-### 4.2. Tối ưu hóa GitHub Actions với Path Filtering & Quét lỗ hổng bảo mật bằng Trivy
+### 4.2. Kiến trúc Composite Action & Tối ưu Workflow chính (`.github/workflows/ci-cd.yaml`)
 
-File `.github/workflows/ci.yaml` trong `online-boutique-app` được tối ưu hóa theo 3 giai đoạn:
+Thay vì lặp lại các bước cài đặt Buildx, build Docker, quét Trivy và push Docker Hub cho từng microservice, hệ thống áp dụng **Composite Action** kết hợp **3 Jobs phụ thuộc (`needs`)** trong `.github/workflows/ci-cd.yaml`:
 
-1. **Path Filtering (`dorny/paths-filter@v3`):**
-   - Trong kiến trúc 11 microservices, việc build lại toàn bộ 11 image mỗi khi chỉ sửa 1 dòng code của `frontend` là cực kỳ lãng phí. Job `changes` kiểm tra thay đổi theo từng thư mục `src/<service-name>/**` và xuất ra JSON `matrix` để job `build-and-push` chỉ chạy song song đúng các service bị thay đổi (tối đa `max-parallel: 4`).
-   - Hỗ trợ `workflow_dispatch` cho phép chọn build thủ công 1 service bất kỳ hoặc `all` (cả 11 services).
-   - Tự động xử lý build context đặc thù cho `cartservice` (`src/cartservice/src` thay vì `src/cartservice`).
-
-2. **Quét bảo mật DevSecOps với Trivy (`aquasecurity/trivy-action@0.28.0`):**
-   - Image sau khi build được nạp cục bộ (`load: true, push: false`) để Trivy quét trước khi cho phép đẩy lên Docker Hub:
+1. **Composite Action tái sử dụng (`.github/actions/build-and-scan/action.yml`):**
+   - Đóng gói trọn vẹn vòng đời build–scan–push vào một action dùng chung, tự động xử lý build context đặc thù cho `cartservice` (`./src/cartservice/src` thay vì `./src/<service-name>`), sử dụng cache layer `type=gha`, xuất báo cáo Trivy ra file `trivy-<service-name>.txt` (chặn pipeline với `exit-code: '1'` nếu có lỗ hổng `CRITICAL`) và push 2 tags (`<sha>` và `latest`) khi `push-image == 'true'`:
 
 ```yaml
-      - name: Run Trivy Vulnerability Scanner
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: ${{ steps.image.outputs.sha_tag }}
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          vuln-type: 'os,library'
-          severity: 'CRITICAL,HIGH'
+inputs:
+  service-name: { required: true }
+  docker-username: { required: true }
+  docker-token: { required: true }
+  image-tag: { required: true }
+  push-image: { required: false, default: 'true' }
+runs:
+  using: 'composite'
+  steps:
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/build-push-action@v6
+      with:
+        context: ${{ steps.paths.outputs.context }}
+        load: true
+        push: false
+        cache-from: type=gha,scope=${{ inputs.service-name }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.service-name }}
+    - uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ${{ steps.paths.outputs.sha_tag }}
+        format: 'table'
+        output: 'trivy-${{ inputs.service-name }}.txt'
+        exit-code: '1'
+        severity: 'CRITICAL'
 ```
 
-3. **Cập nhật GitOps tự động (`update-gitops`):**
-   - Sử dụng `kustomize edit set image` cập nhật chính xác tag `${{ github.sha }}` vào `apps/online-boutique/overlays/dev/kustomization.yaml` và commit bằng `secrets.GITOPS_TOKEN` (Fine-grained PAT).
+2. **Chuỗi 3 Jobs phụ thuộc trong `.github/workflows/ci-cd.yaml`:**
+   - **Job 1 — `detect-changes`:** Bỏ qua các thay đổi chỉ liên quan đến tài liệu (`paths-ignore: ['README.md', 'docs/**']`), sử dụng `dorny/paths-filter@v3` để xác định chính xác các microservice bị sửa trong `src/<service-name>/**` (hoặc nhận lựa chọn thủ công qua `workflow_dispatch`), xuất output JSON matrix `services`.
+   - **Job 2 — `build-test-push` (`needs: detect-changes`):** Chỉ chạy khi `services != '[]'`, thực thi song song theo `strategy.matrix` (`fail-fast: false`, `max-parallel: 4`). Trước khi gọi Composite Action `./.github/actions/build-and-scan`, job chạy **Unit Test / Compile Check theo từng ngôn ngữ** (`go test ./...`, `dotnet test`, `node --check && npm test`, `python3 -m compileall`, `./gradlew compileJava`), sau đó upload file `trivy-${{ matrix.service }}.txt` lên **GitHub Artifacts** (`actions/upload-artifact@v4`, `retention-days: 14`) phục vụ kiểm toán bảo mật.
+   - **Job 3 — `update-gitops-dev` (`needs: [detect-changes, build-test-push]`):** Gắn `environment: development` và điều kiện `github.event_name != 'pull_request'` (đảm bảo PR chỉ kiểm tra chất lượng mà không đẩy image rác hay triển khai). Khi code hợp lệ trên `main`, job checkout `DucThinhIsMeX/online-boutique-gitops` bằng `secrets.GITOPS_TOKEN`, chạy `kustomize edit set image` cập nhật tag `${{ github.sha }}` vào `apps/online-boutique/overlays/dev/kustomization.yaml` và commit với thông điệp `chore(gitops): update dev image tags to ${{ github.sha }} [skip ci]`.
 
 ---
 
-### 4.3. Quản lý cấu hình đa môi trường (`dev`, `prod`) với Kustomize & Triển khai tự động qua ArgoCD
+### 4.3. Quản lý đa môi trường với Kustomize, Promote Production & ArgoCD
 
 1. **Cấu trúc Kustomize (`apps/online-boutique/`):**
    - `base/`: Chứa 12 file manifest tách rời cho từng service (`frontend.yaml`, `cartservice.yaml`, ..., `redis-cart.yaml`) với `imagePullPolicy: Always`.
-   - `overlays/dev/kustomization.yaml`: Triển khai vào namespace `online-boutique-dev`, là nơi CI tự động ghi đè tag SHA mới nhất.
+   - `overlays/dev/kustomization.yaml`: Triển khai vào namespace `online-boutique-dev`, được `ci-cd.yaml` tự động cập nhật tag SHA mới nhất.
    - `overlays/prod/kustomization.yaml`: Triển khai vào namespace `online-boutique`, tăng `replicas: 2` cho 4 service trọng yếu (`frontend`, `checkoutservice`, `cartservice`, `productcatalogservice`) và áp dụng patch `frontend-lb-patch.yaml` chuyển `frontend` Service thành `type: LoadBalancer`.
 
-2. **ArgoCD App-of-Apps & ApplicationSet (`clusters/prod/` & `platform/argocd/`):**
-   - `clusters/prod/root-app.yaml` đóng vai trò Root Application theo dõi thư mục `platform/argocd`.
+2. **Cơ chế Promote từ Dev lên Production (`.github/workflows/promote-prod.yaml` & GitHub Environments):**
+   - Hệ thống tách biệt rõ ràng giữa **triển khai tự động lên `development`** (`update-gitops-dev`) và **promote có kiểm soát lên `production`** thông qua workflow `promote-prod.yaml` kích hoạt thủ công (`workflow_dispatch`, nhận `inputs.image_tag` mặc định `'from-dev'`).
+   - Job `promote-to-prod` gắn **`environment: production`**, cho phép cấu hình **Required Reviewers** trên GitHub Environments để quản trị viên phê duyệt trước khi đồng bộ tag từ `overlays/dev/kustomization.yaml` sang `overlays/prod/kustomization.yaml`:
+
+```yaml
+jobs:
+  promote-to-prod:
+    name: Promote Image Tags to Production
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: DucThinhIsMeX/online-boutique-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops-repo
+```
+
+3. **ArgoCD App-of-Apps & ApplicationSet (`clusters/prod/` & `platform/argocd/`):**
+   - `clusters/prod/root-app.yaml` đóng vai trò Root Application theo dõi thư mục `platform/argocd` trên `https://github.com/DucThinhIsMeX/online-boutique-gitops.git`.
    - `platform/argocd/applicationset-apps.yaml` sử dụng `List generator` để tự động sinh ra 2 ArgoCD Applications là `online-boutique-dev` và `online-boutique-prod`:
 
 ```yaml
@@ -537,7 +572,16 @@ Trong quá trình triển khai thực tế trên môi trường **AWS Academy Le
 
 ---
 
-### 6.3. Kết luận & Hướng phát triển mở rộng
+### 6.3. Tổng hợp các cải tiến kỹ thuật & Hướng phát triển mở rộng
+
+Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến kỹ thuật đã thực hiện xuyên suốt đồ án:
+
+| Giai đoạn | Thách thức / Hạn chế ban đầu | Giải pháp cải tiến đã áp dụng | Giá trị mang lại |
+| :--- | :--- | :--- | :--- |
+| **1. Tổ chức mã nguồn** | Repo gốc gộp chung app, Helm, Terraform GCP, Istio gây nhiễu và dễ kích hoạt CI sai. | Tách biệt **2 Repository độc lập** (`online-boutique-app` và `online-boutique-gitops`) kèm Monorepo tổng hợp. | Tránh vòng lặp CI vô tận, tách bạch quyền Developer và Platform Engineer. |
+| **2. Hạ tầng AWS Academy** | SCP của Learner Lab chặn `iam:CreateRole`, `s3:GetBucketObjectLockConfiguration` và `AL2023` chặn IMDSv2 hop limit. | Gỡ module `iam`, dùng `LabRole`, cấu hình S3 qua `aws s3api`, nâng `HttpPutResponseHopLimit = 2` trong `bootstrap-cluster.sh`. | Triển khai EKS v1.31 + `aws-ebs-csi-driver` thành công 100% trên Learner Lab. |
+| **3. Container Registry & Node** | 11 kho ECR phụ thuộc credentials AWS tạm thời hết hạn mỗi 4 giờ; 3 node `t3.medium` thiếu tài nguyên khi chạy full-stack. | Chuyển sang **Docker Hub** (`ducthinhahihi/online-boutique-*`), dùng `frontend` `LoadBalancer`, nâng cấp Node Group lên `t3.large` x 4. | CI không phụ thuộc AWS session token; đủ 8 vCPU / 32 GiB RAM cho cả Dev, Prod & Monitoring. |
+| **4. Tái cấu trúc CI/CD** | File `ci.yaml` đơn lẻ lặp logic, chưa lưu vết báo cáo quét và chưa tách biệt kiểm duyệt Production. | Xây dựng **Composite Action** (`build-and-scan`), tách 3 jobs (`detect-changes` → `build-test-push` → `update-gitops-dev`), lưu **Trivy Artifacts** (14 ngày), thêm `promote-prod.yaml` với **GitHub Environments**. | Code CI gọn, tái sử dụng cao, PR an toàn, lưu vết kiểm toán CVE và kiểm soát chặt việc lên Production. |
 
 Đồ án đã hoàn thành toàn bộ mục tiêu đề ra: xây dựng thành công một quy trình DevOps & GitOps tự động hóa hoàn toàn từ hạ tầng (Terraform) đến ứng dụng (GitHub Actions + Trivy + Docker Hub + ArgoCD + Observability) cho 11 microservices trên Amazon EKS v1.31.
 
@@ -554,6 +598,8 @@ Trong quá trình triển khai thực tế trên môi trường **AWS Academy Le
 
 1. **Hình P.1:** Giao diện Web cửa hàng thương mại điện tử **Online Boutique** truy cập qua AWS Load Balancer DNS.
 2. **Hình P.2:** Giao diện **ArgoCD UI** hiển thị trạng thái `Synced` và `Healthy` cho `root-app-prod`, `online-boutique-prod`, `online-boutique-dev`, `online-boutique-autoscaling`, `online-boutique-security`.
-3. **Hình P.3:** Kết quả chạy thành công (màu xanh) của workflow **GitHub Actions CI** kèm báo cáo quét bảo mật **Trivy** và đẩy image lên **Docker Hub**.
-4. **Hình P.4:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM/Network) từ Prometheus và Logs từ Loki.
-5. **Hình P.5:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
+3. **Hình P.3:** Sơ đồ luồng chạy **GitHub Actions CI/CD** (`ci-cd.yaml`) hiển thị 3 jobs phụ thuộc (`detect-changes` → `build-test-push` → `update-gitops-dev`) hoàn tất màu xanh.
+4. **Hình P.4:** Tab **GitHub Actions Artifacts** hiển thị danh sách báo cáo quét lỗ hổng **Trivy** (`trivy-report-<service>`, lưu trữ 14 ngày) và kết quả đẩy image lên **Docker Hub** (`ducthinhahihi`).
+5. **Hình P.5:** Cấu hình **GitHub Environments** (`development` và `production` có Required Reviewers) cùng lịch sử chạy workflow `promote-prod.yaml`.
+6. **Hình P.6:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM/Network) từ Prometheus và Logs từ Loki.
+7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
