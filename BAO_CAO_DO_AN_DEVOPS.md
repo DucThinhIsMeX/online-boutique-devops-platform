@@ -180,7 +180,7 @@ Bảng dưới đây tổng hợp chi tiết cấu hình kỹ thuật trích xu�
 Thay vì gộp chung mã nguồn ứng dụng và manifest Kubernetes vào một kho lưu trữ duy nhất, đồ án áp dụng kiến trúc **2 Repository chuẩn doanh nghiệp**:
 
 1. **Repository 1 — `online-boutique-app` (Application Repo):**
-   - Chỉ chứa mã nguồn 11 microservices trong `src/` và pipeline CI (`.github/workflows/ci.yaml`).
+   - Chỉ chứa mã nguồn 11 microservices trong `src/`, Composite Action (`.github/actions/build-and-scan/action.yml`) và các pipeline CI/CD (`.github/workflows/ci-cd.yaml`, `.github/workflows/promote-prod.yaml`).
    - Dành cho đội ngũ phát triển ứng dụng (Developers).
 2. **Repository 2 — `online-boutique-gitops` (Infrastructure & GitOps Repo):**
    - Chứa toàn bộ mã nguồn Terraform (`terraform/`), Kustomize manifests (`apps/`), cấu hình ArgoCD & nền tảng (`clusters/`, `platform/`) và các script vận hành (`scripts/`).
