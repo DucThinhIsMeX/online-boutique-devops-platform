@@ -12,5 +12,5 @@
 | **P.6** | `P6-grafana-dashboard.png` | Chạy `kubectl port-forward svc/kube-prometheus-stack-grafana -n monitoring 3000:80` rồi mở `http://localhost:3000` (`admin` / `admin`) |
 | **P.7** | `P7-aws-eks-console.png` | AWS Console (`us-east-1`) → **EKS → Clusters → `online-boutique-prod` → Compute** (4 nodes `t3.large`) |
 | **P.8** | `P8-k8sgpt-results.png` | Chạy `kubectl get results -n k8sgpt-operator-system -o yaml` trên terminal |
-| **P.9** | `P9-holmesgpt-rca.png` | Chạy `kubectl port-forward svc/holmesgpt -n k8sgpt-operator-system 8080:8080` rồi gọi `/api/chat` |
+| **P.9** | `P9-holmesgpt-rca.png` | Chạy `kubectl port-forward svc/holmesgpt-holmes -n k8sgpt-operator-system 18080:80` rồi gọi `/api/chat` kèm `X-API-Key` từ `holmesgpt-holmes-api-auth` |
 | **P.10** | `P10-telegram-chatops.png` | Chụp tin nhắn cảnh báo từ Alertmanager & báo cáo RCA trên ứng dụng **Telegram** (`Chat ID: 5760119993`) |

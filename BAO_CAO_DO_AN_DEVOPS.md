@@ -593,7 +593,7 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
    - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymized: true`) → gửi sang `gemini-3.5-flash-lite` (qua `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
 
 2. **HolmesGPT (`platform/aiops/holmesgpt-values.yaml`):**
-   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100`, và mở endpoint `http://holmesgpt.k8sgpt-operator-system.svc.cluster.local:8080/api/alertmanager` để tiếp nhận webhook cảnh báo từ Alertmanager:
+   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100`, và expose Service `holmesgpt-holmes.k8sgpt-operator-system.svc.cluster.local:80` (API `/api/chat` bảo vệ bằng `X-API-Key` trong Secret `holmesgpt-holmes-api-auth`) để tiếp nhận truy vấn điều tra sự cố:
 
 ```yaml
 additionalEnvVars:
