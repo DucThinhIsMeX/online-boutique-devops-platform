@@ -38,7 +38,7 @@ grafana:
     size: 5Gi
   sidecar:
     datasources:
-      defaultDatasourceEnabled: false
+      defaultDatasourceEnabled: true
 
 alertmanager:
   alertmanagerSpec:
