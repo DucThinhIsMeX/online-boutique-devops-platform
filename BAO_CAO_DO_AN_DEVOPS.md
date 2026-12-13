@@ -409,7 +409,7 @@ runs:
         push: false
         cache-from: type=gha,scope=${{ inputs.service-name }}
         cache-to: type=gha,mode=max,scope=${{ inputs.service-name }}
-    - uses: aquasecurity/trivy-action@0.28.0
+    - uses: aquasecurity/trivy-action@0.35.0
       with:
         image-ref: ${{ steps.paths.outputs.sha_tag }}
         format: 'table'
