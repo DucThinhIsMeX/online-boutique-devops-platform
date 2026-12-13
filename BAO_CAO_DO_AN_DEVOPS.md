@@ -16,8 +16,9 @@
 | **Nền tảng Cloud** | Amazon Web Services (`us-east-1` — N. Virginia) |
 | **Hệ thống điều phối** | Amazon EKS v1.31 + ArgoCD (GitOps App-of-Apps) |
 | **Container Registry** | Docker Hub (`ducthinhahihi/online-boutique-<service-name>`) |
-| **Repository Ứng dụng** | `online-boutique-app` |
-| **Repository Hạ tầng & GitOps** | `online-boutique-gitops` |
+| **GitHub Account** | `DucThinhIsMeX` |
+| **Repository Ứng dụng** | `https://github.com/DucThinhIsMeX/online-boutique-app` |
+| **Repository Hạ tầng & GitOps** | `https://github.com/DucThinhIsMeX/online-boutique-gitops` |
 
 </div>
 
@@ -50,7 +51,7 @@
 - [CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN](#chương-6-kiểm-thử-đánh-giá-kết-quả--hướng-phát-triển)
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
   - [6.2. Các sự cố thực tế gặp phải & Cách khắc phục](#62-các-sự-cố-thực-tế-gặp-phải--cách-khắc-phục)
-  - [6.3. Kết luận & Hướng phát triển mở rộng](#63-kết-luận--hướng-phát-triển-mở-rộng)
+  - [6.3. Tổng hợp các cải tiến kỹ thuật & Hướng phát triển mở rộng](#63-tổng-hợp-các-cải-tiến-kỹ-thuật--hướng-phát-triển-mở-rộng)
 - [PHỤ LỤC: DANH MỤC MINH CHỨNG HỆ THỐNG](#phụ-lục-danh-mục-minh-chứng-hệ-thống)
 
 ---
@@ -71,6 +72,8 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 ---
 
 ### 1.2. So sánh kiến trúc Monolithic và Microservices
+
+*Bảng 1.1: So sánh kiến trúc Monolithic và Microservices.*
 
 | Tiêu chí | Kiến trúc Monolithic (Nguyên khối) | Kiến trúc Microservices (Vi dịch vụ) |
 | :--- | :--- | :--- |
@@ -102,15 +105,15 @@ Hệ thống được thiết kế theo luồng khép kín từ lúc lập trìn
 
 ```mermaid
 flowchart LR
-    DEV["Developer"] -->|"git push (src/)"| APP_REPO["GitHub: online-boutique-app"]
+    DEV["Developer"] -->|"git push (src/)"| APP_REPO["GitHub: DucThinhIsMeX/online-boutique-app"]
     APP_REPO -->|"Trigger"| CI["GitHub Actions CI\n(Path Filter + Build + Trivy)"]
     CI -->|"Push Image\n(SHA & latest)"| DH["Docker Hub\n(ducthinhahihi/online-boutique-*)"]
-    CI -->|"kustomize edit set image\n(GITOPS_TOKEN)"| GITOPS_REPO["GitHub: online-boutique-gitops"]
+    CI -->|"kustomize edit set image\n(GITOPS_TOKEN)"| GITOPS_REPO["GitHub: DucThinhIsMeX/online-boutique-gitops"]
 
     subgraph AWS["AWS Cloud (us-east-1)"]
         subgraph EKS["Amazon EKS v1.31 (VPC Public/Private Subnets)"]
             ARGO["ArgoCD\n(App-of-Apps)"]
-            NODES["Worker Nodes (t3.medium / t3.large)\n11 Microservices + Redis"]
+            NODES["Worker Nodes (4x t3.large)\n11 Microservices + Redis"]
             OBS["Observability Stack\n(Prometheus + Grafana + Loki)"]
             AIOPS["K8sGPT Operator\n(Static Config Analyzer)"]
             HOLMES["HolmesGPT\n(Alert-driven RCA)"]
@@ -170,6 +173,8 @@ flowchart TD
 *Hình 2.2: Sơ đồ kiến trúc giao tiếp giữa 11 Microservices và Redis.*
 
 Bảng dưới đây tổng hợp chi tiết cấu hình kỹ thuật trích xuất trực tiếp từ các file YAML trong `output-repos/online-boutique-gitops/apps/online-boutique/base/`:
+
+*Bảng 2.1: Tổng hợp thông số kỹ thuật 11 Microservices và Redis.*
 
 | STT | Tên Service | Ngôn ngữ | Giao thức & Port (Service → Container) | CPU Request / Limit | RAM Request / Limit | Probe kiểm tra sức khỏe |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -237,7 +242,7 @@ flowchart TB
 
             ELB["AWS Load Balancer"]
             EKS_CP["EKS Control Plane (v1.31)"]
-            NG["EKS Managed Node Group\n(t3.medium / t3.large)"]
+            NG["EKS Managed Node Group\n(4x t3.large)"]
         end
     end
 
@@ -345,12 +350,12 @@ resource "aws_eks_node_group" "this" {
 sequenceDiagram
     autonumber
     actor Dev as Developer
-    participant AppRepo as "GitHub: online-boutique-app"
+    participant AppRepo as "GitHub: DucThinhIsMeX/online-boutique-app"
     participant GHA as "GitHub Actions (ci-cd / promote-prod)"
     participant Action as "Composite Action: build-and-scan"
     participant Trivy as "Trivy Scanner & Artifacts"
     participant DH as "Docker Hub"
-    participant GitOpsRepo as "GitHub: online-boutique-gitops"
+    participant GitOpsRepo as "GitHub: DucThinhIsMeX/online-boutique-gitops"
     participant Argo as "ArgoCD (EKS)"
 
     Dev->>AppRepo: git push / pull_request (src/frontend/...)
@@ -575,6 +580,8 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 
 Để vừa phát hiện sớm lỗi cấu hình tĩnh vừa điều tra sâu nguyên nhân sự cố dựa trên dữ liệu quan sát thời gian thực (Logs + Metrics + Alerts), hệ thống triển khai song song bộ đôi **K8sGPT Operator + HolmesGPT** trong namespace `k8sgpt-operator-system` với mức tài nguyên tối ưu (`50m CPU / 128Mi RAM` cho K8sGPT Operator và `50m CPU / 256Mi–512Mi RAM` cho HolmesGPT):
 
+*Bảng 5.1: Phân tách vai trò giữa K8sGPT Operator và HolmesGPT.*
+
 | Tiêu chí so sánh | K8sGPT Operator | HolmesGPT (Robusta) |
 | :--- | :--- | :--- |
 | **Phương thức hoạt động** | **Proactive Static/Config Analysis** (quét cấu hình cụm định kỳ). | **Alert-driven Multi-source RCA** (điều tra theo cảnh báo & truy vấn). |
@@ -680,7 +687,7 @@ Trong quá trình triển khai thực tế trên môi trường **AWS Academy Le
    - *Khắc phục:* Đã tinh chỉnh `resources` requests/limits hợp lý cho từng service và nâng cấp Node Group trong `terraform.tfvars` lên `t3.large` (4 nodes — 8 vCPU, 32 GiB RAM) khi chạy full-stack cả Prod + Dev + Monitoring + AIOps.
 
 5. **Các sự cố thực tế phát hiện trong quá trình chạy Production Lab Run:**
-   - **Thiếu biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ở `frontend`:** Pod `frontend` panic lúc khởi động; đã bổ sung `SHOPPING_ASSISTANT_SERVICE_ADDR: "shoppingassistantservice:80"` vào `apps/online-boutique/base/frontend.yaml`.
+   - **Thiếu biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ở `frontend`:** Mã nguồn Go của `frontend` (`mustMapEnv` trong `main.go`) bắt buộc đọc biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ngay lúc khởi tạo; nếu thiếu, Pod sẽ bị `panic` và rơi vào `CrashLoopBackOff` dù hệ thống không triển khai dịch vụ AI Shopping Assistant tùy chọn. Đã bổ sung địa chỉ mặc định `SHOPPING_ASSISTANT_SERVICE_ADDR: "shoppingassistantservice:80"` vào `apps/online-boutique/base/frontend.yaml` để Pod khởi động ổn định.
    - **Xung đột 2 Default Datasource trong Grafana & StorageClass `gp3`:** `loki-stack` mặc định tạo ConfigMap `loki-loki-stack` với `isDefault: true` trùng với `prometheus-grafana-datasource`; đã tạo StorageClass `gp3` mặc định (`ebs.csi.aws.com`), đặt `loki.isDefault: false` và `grafana.sidecar.datasources.defaultDatasourceEnabled: false` giúp Grafana lên `3/3 Running`.
    - **Cập nhật Model Gemini & Chống `OOMKilled` cho HolmesGPT:** Google Gemini API trả lỗi `404` với `gemini-2.5-flash` và K8sGPT phát hiện `holmesgpt` bị `OOMKilled` ở `256Mi`; đã cập nhật lên `gemini-3.5-flash-lite` (kèm trường CRD chuẩn `anonymized: true`) và nâng RAM limit của HolmesGPT lên `512Mi`.
 
@@ -689,6 +696,8 @@ Trong quá trình triển khai thực tế trên môi trường **AWS Academy Le
 ### 6.3. Tổng hợp các cải tiến kỹ thuật & Hướng phát triển mở rộng
 
 Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến kỹ thuật đã thực hiện xuyên suốt đồ án:
+
+*Bảng 6.1: Tổng hợp lộ trình cải tiến kỹ thuật xuyên suốt đồ án.*
 
 | Giai đoạn | Thách thức / Hạn chế ban đầu | Giải pháp cải tiến đã áp dụng | Giá trị mang lại |
 | :--- | :--- | :--- | :--- |
