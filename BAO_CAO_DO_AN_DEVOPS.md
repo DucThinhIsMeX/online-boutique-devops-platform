@@ -90,7 +90,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 - **GitOps & ArgoCD:** Phương pháp lấy **Git làm nguồn chân lý duy nhất (Single Source of Truth)**. Thay vì CI dùng `kubectl apply` đẩy thẳng vào cluster (Push-based, dễ lộ kubeconfig), ArgoCD chạy bên trong EKS sẽ chủ động kéo cấu hình từ Git (Pull-based), phát hiện lệch trạng thái (`OutOfSync`) và đồng bộ hóa an toàn.
 - **DevSecOps với Trivy:** Tích hợp kiểm tra bảo mật ngay trong giai đoạn CI (`aquasecurity/trivy-action`), quét các thư viện hệ điều hành và dependencies bên trong Docker image để phát hiện CVE mức `HIGH` / `CRITICAL` trước khi cho phép đẩy lên Registry.
 - **Observability (Prometheus, Grafana, Loki):** Kết hợp bộ ba trụ cột giám sát: **Prometheus** thu thập chỉ số (Metrics) theo mô hình pull, **Loki + Promtail** thu thập nhật ký (Logs) từ các Pod, và **Grafana** trực quan hóa hợp nhất trên một giao diện Dashboard.
-- **AIOps trong vận hành Kubernetes (K8sGPT Operator & LLM):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-2.5-flash`) kết hợp các bộ phân tích xác định (Deterministic Analyzers) để tự động phát hiện, ẩn danh hóa dữ liệu cụm (`anonymize: true`) và giải thích nguyên nhân gốc rễ (Root Cause Analysis) cùng hướng khắc phục cho các sự cố Pod/Deployment/Service/HPA theo thời gian thực.
+- **AIOps trong vận hành Kubernetes (K8sGPT Operator & LLM):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-3.5-flash-lite`) kết hợp các bộ phân tích xác định (Deterministic Analyzers) để tự động phát hiện, ẩn danh hóa dữ liệu cụm (`anonymized: true`) và giải thích nguyên nhân gốc rễ (Root Cause Analysis) cùng hướng khắc phục cho các sự cố Pod/Deployment/Service/HPA theo thời gian thực.
 
 ---
 
@@ -118,7 +118,7 @@ flowchart LR
         ELB["AWS Load Balancer\n(Public Subnets)"]
     end
 
-    GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
+    GEMINI["Google Gemini API\n(gemini-3.5-flash-lite)"]
     TG["Telegram Bot\n(ChatOps Notification)"]
 
     GITOPS_REPO -->|"Pull & Sync"| ARGO
@@ -499,7 +499,7 @@ flowchart LR
         RESULT["CRD Result\n(Config Root Cause)"]
     end
 
-    GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
+    GEMINI["Google Gemini API\n(gemini-3.5-flash-lite)"]
     TG["Telegram Bot\n(Engineer ChatOps)"]
 
     CART -->|"Allow TCP :6379"| REDIS
@@ -573,7 +573,7 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 
 ### 5.4. Bộ đôi AIOps Chẩn đoán & Điều tra Sự cố (K8sGPT Operator & HolmesGPT)
 
-Để vừa phát hiện sớm lỗi cấu hình tĩnh vừa điều tra sâu nguyên nhân sự cố dựa trên dữ liệu quan sát thời gian thực (Logs + Metrics + Alerts), hệ thống triển khai song song bộ đôi **K8sGPT Operator + HolmesGPT** trong namespace `k8sgpt-operator-system` với mức tài nguyên siêu nhẹ (`requests: 50m CPU / 128Mi RAM` cho mỗi công cụ):
+Để vừa phát hiện sớm lỗi cấu hình tĩnh vừa điều tra sâu nguyên nhân sự cố dựa trên dữ liệu quan sát thời gian thực (Logs + Metrics + Alerts), hệ thống triển khai song song bộ đôi **K8sGPT Operator + HolmesGPT** trong namespace `k8sgpt-operator-system` với mức tài nguyên tối ưu (`50m CPU / 128Mi RAM` cho K8sGPT Operator và `50m CPU / 256Mi–512Mi RAM` cho HolmesGPT):
 
 | Tiêu chí so sánh | K8sGPT Operator | HolmesGPT (Robusta) |
 | :--- | :--- | :--- |
@@ -583,7 +583,7 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 | **Đầu ra kết quả** | CRD `Result` (`kubectl get results`) + `ServiceMonitor` metrics. | Báo cáo phân tích nguyên nhân gốc rễ qua Webhook / API `/api/chat` / CLI. |
 
 1. **K8sGPT Operator (`platform/aiops/k8sgpt-cr.yaml` & `k8sgpt-values.yaml`):**
-   - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymize: true`) → gửi sang `gemini-2.5-flash` (qua `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
+   - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymized: true`) → gửi sang `gemini-3.5-flash-lite` (qua `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
 
 2. **HolmesGPT (`platform/aiops/holmesgpt-values.yaml`):**
    - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100`, và mở endpoint `http://holmesgpt.k8sgpt-operator-system.svc.cluster.local:8080/api/alertmanager` để tiếp nhận webhook cảnh báo từ Alertmanager:
@@ -591,7 +591,7 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 ```yaml
 additionalEnvVars:
   - name: MODEL
-    value: "gemini/gemini-2.5-flash"
+    value: "gemini/gemini-3.5-flash-lite"
   - name: GEMINI_API_KEY
     valueFrom:
       secretKeyRef:
@@ -677,7 +677,12 @@ Trong quá trình triển khai thực tế trên môi trường **AWS Academy Le
 
 4. **Quản lý tài nguyên RAM/CPU trên Node `t3.medium`:**
    - *Hiện tượng:* Khi triển khai đồng thời cả `online-boutique` (prod), `online-boutique-dev` (dev), `argocd`, `kube-prometheus-stack` và `loki-stack` trên 3 node `t3.medium` (tổng 6 vCPU, 12 GiB RAM), một số Pod (`prometheus-0`, `grafana`, `loki-0`) rơi vào trạng thái `Pending` do thiếu CPU/RAM.
-   - *Khắc phục:* Đã tinh chỉnh `resources` requests/limits hợp lý cho từng service và thiết kế phương án nâng cấp Node Group trong `terraform.tfvars` lên `t3.large` (4 nodes — 8 vCPU, 32 GiB RAM) khi chạy full-stack cả Prod + Dev + Monitoring.
+   - *Khắc phục:* Đã tinh chỉnh `resources` requests/limits hợp lý cho từng service và nâng cấp Node Group trong `terraform.tfvars` lên `t3.large` (4 nodes — 8 vCPU, 32 GiB RAM) khi chạy full-stack cả Prod + Dev + Monitoring + AIOps.
+
+5. **Các sự cố thực tế phát hiện trong quá trình chạy Production Lab Run:**
+   - **Thiếu biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ở `frontend`:** Pod `frontend` panic lúc khởi động; đã bổ sung `SHOPPING_ASSISTANT_SERVICE_ADDR: "shoppingassistantservice:80"` vào `apps/online-boutique/base/frontend.yaml`.
+   - **Xung đột 2 Default Datasource trong Grafana & StorageClass `gp3`:** `loki-stack` mặc định tạo ConfigMap `loki-loki-stack` với `isDefault: true` trùng với `prometheus-grafana-datasource`; đã tạo StorageClass `gp3` mặc định (`ebs.csi.aws.com`), đặt `loki.isDefault: false` và `grafana.sidecar.datasources.defaultDatasourceEnabled: false` giúp Grafana lên `3/3 Running`.
+   - **Cập nhật Model Gemini & Chống `OOMKilled` cho HolmesGPT:** Google Gemini API trả lỗi `404` với `gemini-2.5-flash` và K8sGPT phát hiện `holmesgpt` bị `OOMKilled` ở `256Mi`; đã cập nhật lên `gemini-3.5-flash-lite` (kèm trường CRD chuẩn `anonymized: true`) và nâng RAM limit của HolmesGPT lên `512Mi`.
 
 ---
 
