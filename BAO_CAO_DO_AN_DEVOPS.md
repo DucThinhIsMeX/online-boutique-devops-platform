@@ -46,6 +46,7 @@
   - [5.2. Bảo mật với Kubernetes NetworkPolicies & Tự động mở rộng tải với HPA](#52-bảo-mật-với-kubernetes-networkpolicies--tự-động-mở-rộng-tải-với-hpa)
   - [5.3. Giám sát tập trung Metrics & Logs với Prometheus, Grafana và Loki](#53-giám-sát-tập-trung-metrics--logs-với-prometheus-grafana-và-loki)
   - [5.4. Bộ đôi AIOps Chẩn đoán & Điều tra Sự cố (K8sGPT Operator & HolmesGPT)](#54-bộ-đôi-aiops-chẩn-đoán--điều-tra-sự-cố-k8sgpt-operator--holmesgpt)
+  - [5.5. Cơ chế Cảnh báo Tức thời & Phản hồi Sự cố qua Telegram (ChatOps Integration)](#55-cơ-chế-cảnh-báo-tức-thời--phản-hồi-sự-cố-qua-telegram-chatops-integration)
 - [CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN](#chương-6-kiểm-thử-đánh-giá-kết-quả--hướng-phát-triển)
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
   - [6.2. Các sự cố thực tế gặp phải & Cách khắc phục](#62-các-sự-cố-thực-tế-gặp-phải--cách-khắc-phục)
@@ -118,6 +119,7 @@ flowchart LR
     end
 
     GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
+    TG["Telegram Bot\n(ChatOps Notification)"]
 
     GITOPS_REPO -->|"Pull & Sync"| ARGO
     ARGO -->|"Deploy & Self-Heal"| NODES
@@ -128,6 +130,8 @@ flowchart LR
     AIOPS -->|"Anonymized Prompt"| GEMINI
     HOLMES -->|"Multi-source RCA"| GEMINI
     AIOPS -->|"ServiceMonitor Metrics"| OBS
+    OBS -->|"HTML Alerts"| TG
+    HOLMES -->|"RCA & Fix Report"| TG
     USER["End User"] -->|"HTTP :80"| ELB -->|"Route Traffic"| NODES
 ```
 
@@ -496,6 +500,7 @@ flowchart LR
     end
 
     GEMINI["Google Gemini API\n(gemini-2.5-flash)"]
+    TG["Telegram Bot\n(Engineer ChatOps)"]
 
     CART -->|"Allow TCP :6379"| REDIS
     OTHER -.->|"BLOCKED by NetworkPolicy"| REDIS
@@ -506,18 +511,20 @@ flowchart LR
     PROM -->|"Firing Alerts"| AM
     NS_APP -->|"Container Logs"| PROMTAIL --> LOKI
     NS_APP -->|"Deterministic Analyzers"| K8SGPT
-    AM -->|"Webhook /api/alertmanager"| HOLMES
+    AM -->|"Webhook (continue: true)"| HOLMES
+    AM -->|"HTML Alert"| TG
     PROM -->|"Query Metrics"| HOLMES
     LOKI -->|"Query Logs"| HOLMES
     K8SGPT -->|"Anonymize = true"| GEMINI
     HOLMES -->|"Correlate Context"| GEMINI
     GEMINI -->|"AI Explanation"| RESULT
-    K8SGPT -->|"ServiceMonitor"| PROM
+    HOLMES -->|"RCA & Fix Commands"| TG
+    K8SGPT -->|"ServiceMonitor (k8sgpt_results_by_type)"| PROM
     PROM --> GRAF
     LOKI --> GRAF
 ```
 
-*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart`, thu thập Metrics/Logs và bộ đôi AIOps (K8sGPT Operator + HolmesGPT).*
+*Hình 5.1: Sơ đồ cô lập mạng cho `redis-cart`, thu thập Metrics/Logs, bộ đôi AIOps và kênh ChatOps Telegram Bot.*
 
 ---
 
@@ -606,6 +613,31 @@ toolsets:
 
 ---
 
+### 5.5. Cơ chế Cảnh báo Tức thời & Phản hồi Sự cố qua Telegram (ChatOps Integration)
+
+Để kỹ sư vận hành nhận được thông tin sự cố ngay trên thiết bị di động mà không cần mở Dashboard liên tục, hệ thống tích hợp **Telegram Bot** (`telegram-bot-secret` đồng bộ qua GitOps vào cả 2 namespace `monitoring` và `k8sgpt-operator-system`) với cơ chế **định tuyến song song (`continue: true`)**:
+
+1. **Định tuyến song song tại Alertmanager (`platform/monitoring/kube-prometheus-stack-values.yaml`):**
+   - Khi có cảnh báo mức `warning` hoặc `critical` (bao gồm cả cảnh báo `K8sGPTIssuesDetected` sinh ra từ metric `k8sgpt_results_by_type`), Alertmanager gửi sự kiện tới **2 đích cùng lúc**:
+     - **Đích 1 (`holmesgpt-webhook`, `continue: true`):** Kích hoạt HolmesGPT tự động điều tra logs/metrics bằng Google Gemini và gửi báo cáo RCA + đề xuất lệnh sửa về Telegram.
+     - **Đích 2 (`telegram-alerts`):** Gửi ngay tin nhắn định dạng HTML (`alertname`, `severity`, `namespace`, `pod`, `description`) tới Telegram Bot:
+
+```yaml
+    route:
+      group_by: ["alertname", "namespace", "severity"]
+      receiver: "telegram-alerts"
+      routes:
+        - match_re:
+            severity: "warning|critical"
+          receiver: "holmesgpt-webhook"
+          continue: true
+        - match_re:
+            severity: "warning|critical"
+          receiver: "telegram-alerts"
+```
+
+---
+
 ## CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN
 
 ### 6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)
@@ -619,9 +651,11 @@ toolsets:
    - Service `loadgenerator` sử dụng Locust chạy tự động với `USERS=10`, `RATE=1`, liên tục giả lập hành vi người dùng (xem sản phẩm, đổi tiền tệ, thêm vào giỏ hàng, thanh toán).
    - Quan sát thông số CPU/RAM trên Grafana và kiểm tra `kubectl get hpa -n online-boutique` để xác nhận HPA phản hồi đúng ngưỡng `70%` CPU.
 
-3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps (Fault Injection & Multi-source RCA):**
-   - **K8sGPT (Fault Injection Test):** Tạo Secret `k8sgpt-secret`, chạy Pod lỗi `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique` và kiểm tra kết quả phân tích `ImagePullBackOff` qua `kubectl get results -n k8sgpt-operator-system -o yaml`, sau đó xóa Pod test.
-   - **HolmesGPT (Multi-source RCA Test):** Tạo Secret `holmesgpt-secret`, gửi truy vấn điều tra đa nguồn tới API `/api/chat` (hoặc kích hoạt cảnh báo `KubePodCrashLooping` từ Alertmanager) với câu hỏi *"Tại sao service checkoutservice bị tăng độ trễ hoặc restart?"* để xác nhận HolmesGPT tự động kết hợp **Loki Logs**, **Prometheus Metrics** và **Kubernetes Events** đưa ra kết luận nguyên nhân gốc rễ qua `gemini/gemini-2.5-flash`.
+3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps & ChatOps Telegram (Fault Injection & Multi-source RCA):**
+   - **K8sGPT & Telegram (Fault Injection Test):** Tạo Secret `k8sgpt-secret`, chạy Pod lỗi `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique` và kiểm tra:
+     - Kết quả phân tích `ImagePullBackOff` qua `kubectl get results -n k8sgpt-operator-system -o yaml`.
+     - Tin nhắn cảnh báo `K8sGPTIssuesDetected` từ Alertmanager gửi tự động về Telegram Bot (hiển thị rõ `alertname`, `severity`, `namespace`, `pod`).
+   - **HolmesGPT & Telegram RCA Test:** Tạo Secret `holmesgpt-secret`, kích hoạt cảnh báo hoặc gửi truy vấn điều tra đa nguồn tới `/api/chat` với câu hỏi *"Tại sao service checkoutservice bị tăng độ trễ hoặc restart?"* để xác nhận HolmesGPT tự động kết hợp **Loki Logs**, **Prometheus Metrics** và **Kubernetes Events**, sau đó gửi bản báo cáo Root Cause Analysis + lệnh khắc phục về Telegram.
 
 ---
 
@@ -680,3 +714,4 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
 8. **Hình P.8:** Kết quả chẩn đoán sự cố tự động của **K8sGPT Operator + Google Gemini** qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml`.
 9. **Hình P.9:** Kết quả điều tra nguyên nhân gốc rễ đa nguồn (Alertmanager + Prometheus + Loki) của **HolmesGPT** khi phân tích sự cố dịch vụ.
+10. **Hình P.10:** Ảnh chụp màn hình tin nhắn cảnh báo tức thời từ **Alertmanager** và báo cáo **RCA của HolmesGPT** trên ứng dụng **Telegram Bot**.
