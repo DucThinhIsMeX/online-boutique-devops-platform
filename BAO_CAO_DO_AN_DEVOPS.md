@@ -589,11 +589,13 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
 | **Bài toán giải quyết tốt nhất** | `ImagePullBackOff`, `Pending`, sai selector Service, PVC chưa bind. | Tăng độ trễ dịch vụ, `CrashLoopBackOff` kèm stack trace trong log, `HighCPU` / `TargetDown`. |
 | **Đầu ra kết quả** | CRD `Result` (`kubectl get results`) + `ServiceMonitor` metrics. | Báo cáo phân tích nguyên nhân gốc rễ qua Webhook / API `/api/chat` / CLI. |
 
-1. **K8sGPT Operator (`platform/aiops/k8sgpt-cr.yaml` & `k8sgpt-values.yaml`):**
-   - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymized: true`) → gửi sang `gemini-3.5-flash-lite` (qua `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
+1. **K8sGPT Operator (`platform/aiops/k8sgpt-cr.yaml`, `k8sgpt-values.yaml` & `k8sgpt-telegram-notifier.yaml`):**
+   - Quét định kỳ qua Deterministic Analyzers → ẩn danh hóa dữ liệu (`anonymized: true`) → ép đầu ra bằng tiếng Việt (`language: vietnamese`) qua Google Gemini (`gemini-3.5-flash-lite`, Secret `k8sgpt-secret`) → lưu kết quả vào CRD `Result` và đẩy metrics sang Prometheus qua `ServiceMonitor`.
+   - Để gửi nguyên văn đoạn văn bản `spec.details` bằng tiếng Việt sang Telegram (thay vì chỉ nhận metric đếm số lỗi), **CronJob `k8sgpt-telegram-notifier`** (`python:3.11-alpine`, `20m CPU / 64Mi RAM`, chạy mỗi phút) đọc các `Result` mới, gửi HTML qua Telegram Bot API (`telegram-bot-secret`) và đánh dấu annotation `aiops.telegram/notified: "true"` để chống trùng lặp.
 
-2. **HolmesGPT (`platform/aiops/holmesgpt-values.yaml`):**
-   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100`, và expose Service `holmesgpt-holmes.k8sgpt-operator-system.svc.cluster.local:80` (API `/api/chat` bảo vệ bằng `X-API-Key` trong Secret `holmesgpt-holmes-api-auth`) để tiếp nhận truy vấn điều tra sự cố:
+2. **HolmesGPT & Webhook Bridge (`platform/aiops/holmesgpt-values.yaml` & `holmesgpt-telegram-bridge.yaml`):**
+   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100` (qua toolset `grafana/loki` & `kubernetes/logs`), và cấu hình **`customSkills` (`vietnamese-rca`)** yêu cầu HolmesGPT luôn phản hồi 100% bằng **tiếng Việt tự nhiên** theo cấu trúc *Nguyên nhân gốc rễ (RCA) → Bằng chứng → Lệnh `kubectl` khắc phục*:
+   - Kèm theo dịch vụ trung gian nhẹ **`holmesgpt-telegram-bridge`** (`port 8080`, `20m CPU / 64Mi RAM`) tiếp nhận Alertmanager Webhook `/api/alertmanager`, gọi API `/api/chat` của `holmesgpt-holmes` (xác thực `X-API-Key` từ `holmesgpt-holmes-api-auth`, kèm `additional_system_prompt` tiếng Việt) rồi đẩy thẳng báo cáo RCA về Telegram Chat ID `5760119993`.
 
 ```yaml
 additionalEnvVars:
@@ -608,14 +610,18 @@ additionalEnvVars:
 toolsets:
   kubernetes/core:
     enabled: true
+  kubernetes/logs:
+    enabled: true
   prometheus/metrics:
     enabled: true
     config:
       prometheus_url: "http://prometheus-prometheus.monitoring.svc.cluster.local:9090"
-  loki/logs:
+  grafana/loki:
     enabled: true
     config:
-      loki_url: "http://loki.monitoring.svc.cluster.local:3100"
+      api_url: "http://loki.monitoring.svc.cluster.local:3100"
+  skills:
+    enabled: true
 ```
 
 ---
@@ -659,10 +665,10 @@ toolsets:
    - Quan sát thông số CPU/RAM trên Grafana và kiểm tra `kubectl get hpa -n online-boutique` để xác nhận HPA phản hồi đúng ngưỡng `70%` CPU.
 
 3. **Kiểm thử chẩn đoán sự cố tự động bằng AIOps & ChatOps Telegram (Fault Injection & Multi-source RCA):**
-   - **K8sGPT & Telegram (Fault Injection Test):** Tạo Secret `k8sgpt-secret`, chạy Pod lỗi `kubectl run aiops-fault-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique` và kiểm tra:
-     - Kết quả phân tích `ImagePullBackOff` qua `kubectl get results -n k8sgpt-operator-system -o yaml`.
-     - Tin nhắn cảnh báo `K8sGPTIssuesDetected` từ Alertmanager gửi tự động về Telegram Bot (hiển thị rõ `alertname`, `severity`, `namespace`, `pod`).
-   - **HolmesGPT & Telegram RCA Test:** Tạo Secret `holmesgpt-secret`, kích hoạt cảnh báo hoặc gửi truy vấn điều tra đa nguồn tới `/api/chat` với câu hỏi *"Tại sao service checkoutservice bị tăng độ trễ hoặc restart?"* để xác nhận HolmesGPT tự động kết hợp **Loki Logs**, **Prometheus Metrics** và **Kubernetes Events**, sau đó gửi bản báo cáo Root Cause Analysis + lệnh khắc phục về Telegram.
+   - **K8sGPT Tiếng Việt & Notifier (Fault Injection Test):** Cấu hình `language: vietnamese` trong `k8sgpt-cr.yaml`, chạy Pod lỗi giả lập (`kubectl run aiops-vn-test --image=ducthinhahihi/sai-ten-image:v1 -n online-boutique`) và kiểm tra:
+     - Kết quả phân tích `ImagePullBackOff` qua `kubectl get results -n k8sgpt-operator-system -o yaml` trả về `spec.details` bằng **tiếng Việt tự nhiên**.
+     - CronJob `k8sgpt-telegram-notifier` tự động đẩy nguyên văn phần giải thích tiếng Việt của K8sGPT về Telegram Bot và gắn annotation `aiops.telegram/notified: "true"`.
+   - **HolmesGPT Tiếng Việt & Webhook Bridge Test:** Khi Alertmanager gửi cảnh báo về `holmesgpt-telegram-bridge:8080/api/alertmanager` (hoặc truy vấn trực tiếp `/api/chat`), HolmesGPT áp dụng `customSkills.vietnamese-rca` kết hợp **Loki Logs**, **Prometheus Metrics** và **Kubernetes Events** để xuất báo cáo RCA + lệnh `kubectl` khắc phục hoàn toàn bằng **tiếng Việt** về Telegram Chat ID `5760119993`.
 
 ---
 

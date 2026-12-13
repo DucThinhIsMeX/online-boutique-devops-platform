@@ -71,7 +71,7 @@ alertmanager:
     receivers:
       - name: "holmesgpt-webhook"
         webhook_configs:
-          - url: "http://holmesgpt-holmes.k8sgpt-operator-system.svc.cluster.local:80/api/alertmanager"
+          - url: "http://holmesgpt-telegram-bridge.k8sgpt-operator-system.svc.cluster.local:8080/api/alertmanager"
             send_resolved: false
       - name: "telegram-alerts"
         telegram_configs:
@@ -82,7 +82,7 @@ alertmanager:
             message: |
               {{ if eq .Status "firing" }}🚨 <b>CẢNH BÁO SỰ CỐ EKS</b>{{ else }}✅ <b>ĐÃ KHẮC PHỤC</b>{{ end }}
               {{- range .Alerts }}
-              <b>• Alert:</b> {{ .Labels.alertname }}
+              <b>• Cảnh báo:</b> {{ .Labels.alertname }}
               <b>• Mức độ:</b> {{ .Labels.severity }}
               <b>• Namespace:</b> {{ if .Labels.namespace }}{{ .Labels.namespace }}{{ else }}cluster{{ end }}
               <b>• Pod:</b> {{ if .Labels.pod }}{{ .Labels.pod }}{{ else }}N/A{{ end }}
@@ -102,6 +102,15 @@ additionalPrometheusRulesMap:
             annotations:
               summary: "K8sGPT phát hiện tài nguyên Kubernetes bị lỗi"
               description: "K8sGPT Operator ghi nhận {{ $value }} lỗi trong cụm EKS. Kiểm tra chi tiết bằng: kubectl get results -n k8sgpt-operator-system -o yaml"
+
+kubeControllerManager:
+  enabled: false
+
+kubeEtcd:
+  enabled: false
+
+kubeScheduler:
+  enabled: false
 
 kubeStateMetrics:
   enabled: true
