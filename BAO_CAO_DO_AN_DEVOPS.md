@@ -37,7 +37,7 @@
 - [CHƯƠNG 3: TRIỂN KHAI HẠ TẦNG CLOUD VỚI TERRAFORM (INFRASTRUCTURE AS CODE)](#chương-3-triển-khai-hạ-tầng-cloud-với-terraform-infrastructure-as-code)
   - [3.1. Kiến trúc mạng VPC & Cụm AWS EKS](#31-kiến-trúc-mạng-vpc--cụm-aws-eks)
   - [3.2. Quản lý Terraform Remote State với S3 & DynamoDB State Locking](#32-quản-lý-terraform-remote-state-với-s3--dynamodb-state-locking)
-  - [3.3. Cấu trúc Module Terraform (`vpc`, `eks`) & Tối ưu phân quyền AWS Academy (`LabRole`)](#33-cấu-trúc-module-terraform-vpc-eks--tối-ưu-phân-quyền-aws-academy-labrole)
+  - [3.3. Cấu trúc Module Terraform (`vpc`, `eks`) & Tối ưu phân quyền IAM Role theo chính sách SCP của AWS](#33-cấu-trúc-module-terraform-vpc-eks--tối-ưu-phân-quyền-iam-role-theo-chính-sách-scp-của-aws)
 - [CHƯƠNG 4: XÂY DỰNG PIPELINE CI/CD & TỰ ĐỘNG HÓA TRIỂN KHAI GITOPS](#chương-4-xây-dựng-pipeline-cicd--tự-động-hóa-triển-khai-gitops)
   - [4.1. Luồng hoạt động CI/CD Cross-Repo](#41-luồng-hoạt-động-cicd-cross-repo)
   - [4.2. Kiến trúc Composite Action & Tối ưu Workflow chính (`.github/workflows/ci-cd.yaml`)](#42-kiến-trúc-composite-action--tối-ưu-workflow-chính-githubworkflowsci-cdyaml)
@@ -50,7 +50,7 @@
   - [5.5. Cơ chế Cảnh báo Tức thời & Phản hồi Sự cố qua Telegram (ChatOps Integration)](#55-cơ-chế-cảnh-báo-tức-thời--phản-hồi-sự-cố-qua-telegram-chatops-integration)
 - [CHƯƠNG 6: KIỂM THỬ, ĐÁNH GIÁ KẾT QUẢ & HƯỚNG PHÁT TRIỂN](#chương-6-kiểm-thử-đánh-giá-kết-quả--hướng-phát-triển)
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
-  - [6.2. Các sự cố thực tế gặp phải & Cách khắc phục](#62-các-sự-cố-thực-tế-gặp-phải--cách-khắc-phục)
+  - [6.2. Các sự cố thực tế trong quá trình triển khai trên AWS EKS](#62-các-sự-cố-thực-tế-trong-quá-trình-triển-khai-trên-aws-eks)
   - [6.3. Tổng hợp các cải tiến kỹ thuật & Hướng phát triển mở rộng](#63-tổng-hợp-các-cải-tiến-kỹ-thuật--hướng-phát-triển-mở-rộng)
 - [PHỤ LỤC: DANH MỤC MINH CHỨNG HỆ THỐNG](#phụ-lục-danh-mục-minh-chứng-hệ-thống)
 
@@ -65,7 +65,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 **Mục tiêu của đồ án** là xây dựng một nền tảng DevOps & GitOps hoàn chỉnh để tự động hóa từ khâu khởi tạo hạ tầng trên AWS cho đến khi đưa 11 microservices của ứng dụng **Online Boutique** (một hệ thống thương mại điện tử mẫu đa ngôn ngữ do Google Cloud thiết kế) lên vận hành trên **Amazon EKS v1.31**:
 1. **Hạ tầng dưới dạng mã (IaC):** Tự động hóa 100% việc tạo VPC, Subnets, NAT Gateway, EKS Cluster và Managed Node Groups bằng **Terraform**, lưu trữ trạng thái tập trung trên **Amazon S3** kết hợp **DynamoDB State Locking**.
 2. **Tách biệt 2 Repository (2-Repo GitOps):** Tách bạch mã nguồn ứng dụng (`online-boutique-app`) khỏi mã nguồn hạ tầng & cấu hình triển khai (`online-boutique-gitops`).
-3. **CI/CD an toàn (DevSecOps):** Xây dựng pipeline GitHub Actions thông minh chỉ build những microservice thay đổi (`dorny/paths-filter`), quét lỗ hổng container bằng **Trivy** (chặn image có lỗ hổng `CRITICAL`/`HIGH`), đẩy image lên **Docker Hub** (`ducthinhahihi/online-boutique-<service-name>`), và tự động cập nhật tag sang GitOps Repo.
+3. **CI/CD an toàn (DevSecOps):** Xây dựng pipeline GitHub Actions thông minh chỉ build những microservice thay đổi (`dorny/paths-filter`), quét lỗ hổng container bằng **Trivy** (chặn pipeline bằng `exit-code: '1'` nếu phát hiện lỗ hổng mức `CRITICAL`), đẩy image lên **Docker Hub** (`ducthinhahihi/online-boutique-<service-name>`), và tự động cập nhật tag sang GitOps Repo.
 4. **Triển khai liên tục theo mô hình Pull-based (GitOps):** Sử dụng **ArgoCD** với mô hình `App-of-Apps` và `ApplicationSet` kết hợp **Kustomize** để đồng bộ tự động cả môi trường `dev` và `prod`, kèm khả năng tự phục hồi (`selfHeal`) và tự dọn tài nguyên thừa (`prune`).
 5. **Bảo mật & Giám sát toàn diện:** Cô lập tầng dữ liệu (`redis-cart`) bằng `NetworkPolicy`, tự động co giãn tải với `HPA`, và giám sát tập trung Metrics + Logs qua **Prometheus, Grafana, Loki**.
 
@@ -91,7 +91,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 - **Amazon EKS (Elastic Kubernetes Service):** Dịch vụ Kubernetes được quản lý trên AWS, tự động hóa vận hành Control Plane (API Server, etcd, Scheduler) và tích hợp sâu với VPC, ELB và IAM.
 - **Kustomize:** Công cụ quản lý cấu hình Kubernetes gốc (không cần template phức tạp), cho phép tái sử dụng bộ manifest chuẩn ở `base/` và ghi đè tham số riêng (namespace, replicas, image tag, patch LoadBalancer) qua `overlays/dev` và `overlays/prod`.
 - **GitOps & ArgoCD:** Phương pháp lấy **Git làm nguồn chân lý duy nhất (Single Source of Truth)**. Thay vì CI dùng `kubectl apply` đẩy thẳng vào cluster (Push-based, dễ lộ kubeconfig), ArgoCD chạy bên trong EKS sẽ chủ động kéo cấu hình từ Git (Pull-based), phát hiện lệch trạng thái (`OutOfSync`) và đồng bộ hóa an toàn.
-- **DevSecOps với Trivy:** Tích hợp kiểm tra bảo mật ngay trong giai đoạn CI (`aquasecurity/trivy-action`), quét các thư viện hệ điều hành và dependencies bên trong Docker image để phát hiện CVE mức `HIGH` / `CRITICAL` trước khi cho phép đẩy lên Registry.
+- **DevSecOps với Trivy:** Tích hợp kiểm tra bảo mật ngay trong giai đoạn CI (`aquasecurity/trivy-action@0.35.0`), quét các thư viện hệ điều hành (`os`) và thư viện ứng dụng (`library`) bên trong Docker image để phát hiện và chặn CVE mức `CRITICAL` trước khi cho phép đẩy lên Registry.
 - **Observability (Prometheus, Grafana, Loki):** Kết hợp bộ ba trụ cột giám sát: **Prometheus** thu thập chỉ số (Metrics) theo mô hình pull, **Loki + Promtail** thu thập nhật ký (Logs) từ các Pod, và **Grafana** trực quan hóa hợp nhất trên một giao diện Dashboard.
 - **AIOps trong vận hành Kubernetes (K8sGPT Operator & LLM):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-3.5-flash-lite`) kết hợp các bộ phân tích xác định (Deterministic Analyzers) để tự động phát hiện, ẩn danh hóa dữ liệu cụm (`anonymized: true`) và giải thích nguyên nhân gốc rễ (Root Cause Analysis) cùng hướng khắc phục cho các sự cố Pod/Deployment/Service/HPA theo thời gian thực.
 
@@ -287,7 +287,7 @@ terraform {
 
 ---
 
-### 3.3. Cấu trúc Module Terraform (`vpc`, `eks`) & Tối ưu phân quyền AWS Academy (`LabRole`)
+### 3.3. Cấu trúc Module Terraform (`vpc`, `eks`) & Tối ưu phân quyền IAM Role theo chính sách SCP của AWS
 
 Mã nguồn Terraform được module hóa sạch sẽ trong `terraform/modules/`:
 
@@ -297,9 +297,9 @@ Mã nguồn Terraform được module hóa sạch sẽ trong `terraform/modules/
      - Public Subnets: `"kubernetes.io/role/elb" = "1"` và `"kubernetes.io/cluster/${var.cluster_name}" = "shared"`.
      - Private Subnets: `"kubernetes.io/role/internal-elb" = "1"` và `"kubernetes.io/cluster/${var.cluster_name}" = "shared"`.
 
-2. **Module `eks` (`terraform/modules/eks/main.tf`) & Giải pháp `LabRole`:**
-   - Trong môi trường **AWS Academy Learner Lab**, chính sách SCP (Service Control Policy) nghiêm cấm tạo mới IAM Role, IAM Policy hay OIDC Provider (`iam:CreateRole`, `iam:CreateOpenIDConnectProvider`).
-   - Do đó, module `iam` đã được loại bỏ hoàn toàn; toàn bộ quyền của EKS Cluster và Managed Node Group đều sử dụng role dựng sẵn `arn:aws:iam::302913438297:role/LabRole`, kết hợp dùng **AL2023 AMI (`AL2023_x86_64_STANDARD`)** bắt buộc cho EKS v1.31:
+2. **Module `eks` (`terraform/modules/eks/main.tf`) & Giải pháp tái sử dụng `LabRole`:**
+   - Tối ưu hóa phân quyền theo chính sách bảo mật tập trung (**Service Control Policies - SCP**) và tái sử dụng IAM Role được cấp phát sẵn (`LabRole`) nhằm tuân thủ nguyên tắc quản trị quyền hạn tập trung trên tài khoản AWS (hạn chế quyền khởi tạo trực tiếp `iam:CreateRole`, `iam:CreateOpenIDConnectProvider` từ môi trường triển khai).
+   - Do đó, module `iam` đã được loại bỏ hoàn toàn; toàn bộ quyền của EKS Cluster và Managed Node Group đều gắn role dựng sẵn `arn:aws:iam::302913438297:role/LabRole`, kết hợp dùng **AL2023 AMI (`AL2023_x86_64_STANDARD`)** cho EKS v1.31 với thông số Node Group khai báo trong `terraform/environments/prod/terraform.tfvars` (`4x t3.large`, `min_size = 3`, `max_size = 6`):
 
 ```hcl
 resource "aws_eks_cluster" "this" {
@@ -569,10 +569,10 @@ spec:
 
 Hệ thống Observability được cài đặt tự động qua Helm trong script `scripts/bootstrap-cluster.sh` sử dụng 2 file cấu hình tối ưu tài nguyên:
 - **`platform/monitoring/kube-prometheus-stack-values.yaml`:**
-  - Triển khai Prometheus (lưu trữ 7 ngày, PVC `10Gi` qua `aws-ebs-csi-driver`), Alertmanager, Node Exporter, Kube-State-Metrics và Grafana (PVC `5Gi`).
-  - Tích hợp sẵn nguồn dữ liệu `Loki` (`http://loki:3100`) ngay trong `additionalDataSources` của Grafana.
+  - Triển khai Prometheus (lưu trữ 7 ngày, PVC `10Gi` qua `aws-ebs-csi-driver`), Alertmanager (gắn Secret `telegram-bot-secret`), Node Exporter, Kube-State-Metrics và Grafana (PVC `5Gi`, bật `sidecar.datasources.defaultDatasourceEnabled: true`).
+  - Tắt các rule control-plane không khả dụng trên EKS Managed Control Plane (`kubeControllerManager`, `kubeEtcd`, `kubeScheduler` đặt `enabled: false`) để tránh cảnh báo giả.
 - **`platform/monitoring/loki-stack-values.yaml`:**
-  - Triển khai **Promtail** dưới dạng DaemonSet trên mọi Worker Node để thu thập log chuẩn của tất cả container và đẩy về **Loki** (lưu trữ 7 ngày / `168h`, PVC `10Gi`).
+  - Triển khai **Promtail** dưới dạng DaemonSet trên mọi Worker Node để thu thập log chuẩn của tất cả container và đẩy về **Loki** (lưu trữ 7 ngày / `168h`, PVC `10Gi`), cấu hình `loki.isDefault: false` để Grafana Sidecar tự động nạp Loki datasource mà không xung đột default datasource với Prometheus.
 
 ---
 
@@ -594,10 +594,13 @@ Hệ thống Observability được cài đặt tự động qua Helm trong scri
    - Để gửi nguyên văn đoạn văn bản `spec.details` bằng tiếng Việt sang Telegram (thay vì chỉ nhận metric đếm số lỗi), **CronJob `k8sgpt-telegram-notifier`** (`python:3.11-alpine`, `20m CPU / 64Mi RAM`, chạy mỗi phút) đọc các `Result` mới, gửi HTML qua Telegram Bot API (`telegram-bot-secret`) và đánh dấu annotation `aiops.telegram/notified: "true"` để chống trùng lặp.
 
 2. **HolmesGPT & Webhook Bridge (`platform/aiops/holmesgpt-values.yaml` & `holmesgpt-telegram-bridge.yaml`):**
-   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100` (qua toolset `grafana/loki` & `kubernetes/logs`), và cấu hình **`customSkills` (`vietnamese-rca`)** yêu cầu HolmesGPT luôn phản hồi 100% bằng **tiếng Việt tự nhiên** theo cấu trúc *Nguyên nhân gốc rễ (RCA) → Bằng chứng → Lệnh `kubectl` khắc phục*:
-   - Kèm theo dịch vụ trung gian nhẹ **`holmesgpt-telegram-bridge`** (`port 8080`, `20m CPU / 64Mi RAM`) tiếp nhận Alertmanager Webhook `/api/alertmanager`, gọi API `/api/chat` của `holmesgpt-holmes` (xác thực `X-API-Key` từ `holmesgpt-holmes-api-auth`, kèm `additional_system_prompt` tiếng Việt) rồi đẩy thẳng báo cáo RCA về Telegram Chat ID `5760119993`.
+   - Kết nối trực tiếp tới `prometheus-prometheus.monitoring.svc.cluster.local:9090`, `loki.monitoring.svc.cluster.local:3100` (qua toolset `grafana/loki` & `kubernetes/logs`), bật `apiAuth.enabled: false` cho Service nội bộ `ClusterIP` (tránh lệch secret ngẫu nhiên khi ArgoCD đồng bộ) và cấu hình **`customSkills` (`vietnamese-rca`)** yêu cầu HolmesGPT luôn phản hồi 100% bằng **tiếng Việt tự nhiên** theo cấu trúc *Nguyên nhân gốc rễ (RCA) → Bằng chứng → Lệnh `kubectl` khắc phục*.
+   - Kèm theo dịch vụ trung gian nhẹ **`holmesgpt-telegram-bridge`** (`port 8080`, `20m CPU / 64Mi RAM`) tiếp nhận Alertmanager Webhook `/api/alertmanager`, gọi API `/api/chat` của `holmesgpt-holmes:80` (kèm `additional_system_prompt` tiếng Việt) rồi đẩy thẳng báo cáo RCA về Telegram Chat ID `5760119993` thông qua `telegram-bot-secret`:
 
 ```yaml
+apiAuth:
+  enabled: false
+
 additionalEnvVars:
   - name: MODEL
     value: "gemini/gemini-3.5-flash-lite"
@@ -672,30 +675,30 @@ toolsets:
 
 ---
 
-### 6.2. Các sự cố thực tế gặp phải & Cách khắc phục
+### 6.2. Các sự cố thực tế trong quá trình triển khai trên AWS EKS
 
-Trong quá trình triển khai thực tế trên môi trường **AWS Academy Learner Lab**, nhóm thực hiện đã gặp và giải quyết triệt để 4 sự cố kỹ thuật quan trọng:
+Trong quá trình triển khai thực tế trên nền tảng **AWS EKS** tuân thủ chính sách bảo mật tập trung (SCP), nhóm thực hiện đã gặp và giải quyết triệt để các sự cố kỹ thuật quan trọng sau:
 
-1. **Giới hạn quyền IAM & S3 SCP trên AWS Academy Learner Lab:**
-   - *Hiện tượng:* Terraform gặp lỗi `403 AccessDenied` với `s3:GetBucketObjectLockConfiguration` (do Service Control Policy của Learner Lab) và không thể tạo mới IAM Role/OIDC Provider.
-   - *Khắc phục:* Xóa bỏ module `iam`, gắn trực tiếp role dựng sẵn `arn:aws:iam::302913438297:role/LabRole` cho EKS Cluster & Node Group; cấu hình S3 bucket qua AWS CLI (`aws s3api`).
+1. **Giới hạn quyền tạo mới IAM Role & S3 SCP trên tài khoản AWS:**
+   - *Hiện tượng:* Terraform gặp lỗi `403 AccessDenied` với `s3:GetBucketObjectLockConfiguration` (do Service Control Policy của tài khoản quản trị tập trung) và không thể tự khởi tạo IAM Role/OIDC Provider mới.
+   - *Khắc phục:* Tối ưu hóa phân quyền theo chính sách SCP và tái sử dụng IAM Role được cấp phát sẵn (`arn:aws:iam::302913438297:role/LabRole`) cho EKS Cluster & Node Group (loại bỏ module `iam`), đồng thời khởi tạo và cấu hình S3 State Bucket qua AWS CLI (`aws s3api`).
 
 2. **Lỗi `ebs-csi-controller` bị `CrashLoopBackOff` trên EKS v1.31 (AL2023):**
    - *Hiện tượng:* EKS v1.31 sử dụng AMI `AL2023_x86_64_STANDARD` mặc định giới hạn **IMDSv2 `HttpPutResponseHopLimit = 1`**, khiến Pod `ebs-csi-controller` không đọc được credential từ `LabRole` của EC2 Node (`401 EC2 IMDS failed`).
    - *Khắc phục:* Cập nhật script `scripts/bootstrap-cluster.sh` chạy `aws ec2 modify-instance-metadata-options --http-put-response-hop-limit 2` cho toàn bộ Worker Nodes và khởi động lại `ebs-csi-controller`, giúp add-on chuyển sang `ACTIVE` ngay lập tức.
 
 3. **Chuyển đổi Container Registry sang Docker Hub & Tương thích LoadBalancer:**
-   - *Hiện tượng:* Quá trình quản lý 11 kho ECR riêng lẻ và cấu hình AWS Load Balancer Controller gặp giới hạn quyền IAM của `LabRole`.
+   - *Hiện tượng:* Quá trình quản lý 11 kho ECR riêng lẻ và cấu hình AWS Load Balancer Controller đòi hỏi cấp thêm IAM Policy tùy biến vượt giới hạn SCP hiện hành.
    - *Khắc phục:* Chuyển đổi toàn bộ 11 microservices sang **Docker Hub** (`ducthinhahihi/online-boutique-<service-name>`), đồng thời sử dụng Kustomize patch (`frontend-lb-patch.yaml`) đưa `frontend` Service sang `type: LoadBalancer` (AWS Classic ELB gốc) để truy cập web trực tiếp không cần cài đặt thêm IAM Policy ngoài.
 
 4. **Quản lý tài nguyên RAM/CPU trên Node `t3.medium`:**
    - *Hiện tượng:* Khi triển khai đồng thời cả `online-boutique` (prod), `online-boutique-dev` (dev), `argocd`, `kube-prometheus-stack` và `loki-stack` trên 3 node `t3.medium` (tổng 6 vCPU, 12 GiB RAM), một số Pod (`prometheus-0`, `grafana`, `loki-0`) rơi vào trạng thái `Pending` do thiếu CPU/RAM.
-   - *Khắc phục:* Đã tinh chỉnh `resources` requests/limits hợp lý cho từng service và nâng cấp Node Group trong `terraform.tfvars` lên `t3.large` (4 nodes — 8 vCPU, 32 GiB RAM) khi chạy full-stack cả Prod + Dev + Monitoring + AIOps.
+   - *Khắc phục:* Đã tinh chỉnh `resources` requests/limits hợp lý cho từng service và nâng cấp Node Group trong `terraform/environments/prod/terraform.tfvars` lên `t3.large` (`desired_size = 4`, `min_size = 3`, `max_size = 6` — cung cấp 8 vCPU, 32 GiB RAM ở mức chuẩn) khi chạy full-stack cả Prod + Dev + Monitoring + AIOps.
 
-5. **Các sự cố thực tế phát hiện trong quá trình chạy Production Lab Run:**
+5. **Các sự cố phát sinh khi vận hành thực tế trên cụm EKS:**
    - **Thiếu biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ở `frontend`:** Mã nguồn Go của `frontend` (`mustMapEnv` trong `main.go`) bắt buộc đọc biến môi trường `SHOPPING_ASSISTANT_SERVICE_ADDR` ngay lúc khởi tạo; nếu thiếu, Pod sẽ bị `panic` và rơi vào `CrashLoopBackOff` dù hệ thống không triển khai dịch vụ AI Shopping Assistant tùy chọn. Đã bổ sung địa chỉ mặc định `SHOPPING_ASSISTANT_SERVICE_ADDR: "shoppingassistantservice:80"` vào `apps/online-boutique/base/frontend.yaml` để Pod khởi động ổn định.
-   - **Xung đột 2 Default Datasource trong Grafana & StorageClass `gp3`:** `loki-stack` mặc định tạo ConfigMap `loki-loki-stack` với `isDefault: true` trùng với `prometheus-grafana-datasource`; đã tạo StorageClass `gp3` mặc định (`ebs.csi.aws.com`), đặt `loki.isDefault: false` và `grafana.sidecar.datasources.defaultDatasourceEnabled: false` giúp Grafana lên `3/3 Running`.
-   - **Cập nhật Model Gemini & Chống `OOMKilled` cho HolmesGPT:** Google Gemini API trả lỗi `404` với `gemini-2.5-flash` và K8sGPT phát hiện `holmesgpt` bị `OOMKilled` ở `256Mi`; đã cập nhật lên `gemini-3.5-flash-lite` (kèm trường CRD chuẩn `anonymized: true`) và nâng RAM limit của HolmesGPT lên `512Mi`.
+   - **Xung đột 2 Default Datasource trong Grafana & StorageClass `gp3`:** `loki-stack` mặc định tạo ConfigMap datasource với `isDefault: true` trùng với `prometheus` datasource; đã tạo StorageClass `gp3` mặc định (`ebs.csi.aws.com`), đặt `loki.isDefault: false` trong `loki-stack-values.yaml` và giữ `grafana.sidecar.datasources.defaultDatasourceEnabled: true` trong `kube-prometheus-stack-values.yaml` giúp Grafana lên `3/3 Running`.
+   - **Cập nhật Model Gemini, chống `OOMKilled` & khắc phục template Alertmanager:** Google Gemini API trả lỗi `404` với `gemini-2.5-flash` và HolmesGPT bị `OOMKilled` ở `256Mi`; đã cập nhật lên `gemini-3.5-flash-lite` (kèm trường `anonymized: true` và `language: vietnamese` trong `k8sgpt-cr.yaml`), nâng RAM limit của HolmesGPT lên `512Mi`, đồng thời thay thế bộ lọc `| default` (không hỗ trợ trong Go template Alertmanager) bằng `if/else` để gửi thông báo Telegram thành công.
 
 ---
 
@@ -708,9 +711,9 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 | Giai đoạn | Thách thức / Hạn chế ban đầu | Giải pháp cải tiến đã áp dụng | Giá trị mang lại |
 | :--- | :--- | :--- | :--- |
 | **1. Tổ chức mã nguồn** | Repo gốc gộp chung app, Helm, Terraform GCP, Istio gây nhiễu và dễ kích hoạt CI sai. | Tách biệt **2 Repository độc lập** (`online-boutique-app` và `online-boutique-gitops`) kèm Monorepo tổng hợp. | Tránh vòng lặp CI vô tận, tách bạch quyền Developer và Platform Engineer. |
-| **2. Hạ tầng AWS Academy** | SCP của Learner Lab chặn `iam:CreateRole`, `s3:GetBucketObjectLockConfiguration` và `AL2023` chặn IMDSv2 hop limit. | Gỡ module `iam`, dùng `LabRole`, cấu hình S3 qua `aws s3api`, nâng `HttpPutResponseHopLimit = 2` trong `bootstrap-cluster.sh`. | Triển khai EKS v1.31 + `aws-ebs-csi-driver` thành công 100% trên Learner Lab. |
-| **3. Container Registry & Node** | 11 kho ECR phụ thuộc credentials AWS tạm thời hết hạn mỗi 4 giờ; 3 node `t3.medium` thiếu tài nguyên khi chạy full-stack. | Chuyển sang **Docker Hub** (`ducthinhahihi/online-boutique-*`), dùng `frontend` `LoadBalancer`, nâng cấp Node Group lên `t3.large` x 4. | CI không phụ thuộc AWS session token; đủ 8 vCPU / 32 GiB RAM cho cả Dev, Prod & Monitoring. |
-| **4. Tái cấu trúc CI/CD** | File `ci.yaml` đơn lẻ lặp logic, chưa lưu vết báo cáo quét và chưa tách biệt kiểm duyệt Production. | Xây dựng **Composite Action** (`build-and-scan`), tách 3 jobs (`detect-changes` → `build-test-push` → `update-gitops-dev`), lưu **Trivy Artifacts** (14 ngày), thêm `promote-prod.yaml` với **GitHub Environments**. | Code CI gọn, tái sử dụng cao, PR an toàn, lưu vết kiểm toán CVE và kiểm soát chặt việc lên Production. |
+| **2. Tuân thủ SCP & Hạ tầng AWS** | Chính sách SCP chặn `iam:CreateRole`, `s3:GetBucketObjectLockConfiguration` và `AL2023` chặn IMDSv2 hop limit. | Tối ưu hóa phân quyền theo SCP: loại bỏ module `iam`, tái sử dụng `LabRole`, cấu hình S3 qua `aws s3api`, nâng `HttpPutResponseHopLimit = 2` trong `bootstrap-cluster.sh`. | Triển khai EKS v1.31 + `aws-ebs-csi-driver` thành công 100% và tuân thủ chặt chính sách bảo mật AWS. |
+| **3. Container Registry & Node** | 11 kho ECR phụ thuộc credentials AWS tạm thời theo phiên; 3 node `t3.medium` thiếu tài nguyên khi chạy full-stack. | Chuyển sang **Docker Hub** (`ducthinhahihi/online-boutique-*`), dùng `frontend` `LoadBalancer`, nâng cấp Node Group lên `4x t3.large`. | CI độc lập với session token tạm thời; đủ 8 vCPU / 32 GiB RAM cho cả Dev, Prod, Monitoring & AIOps. |
+| **4. Tái cấu trúc CI/CD & AIOps** | File `ci.yaml` đơn lẻ lặp logic, chưa lưu vết Trivy, thiếu cơ chế duyệt Prod; công cụ AIOps ban đầu phản hồi tiếng Anh và tách rời Telegram. | Xây dựng **Composite Action** (`build-and-scan`), tách 3 jobs (`ci-cd.yaml`), lưu **Trivy Artifacts** (14 ngày), thêm `promote-prod.yaml` với **GitHub Environments**; tích hợp **K8sGPT + HolmesGPT tiếng Việt** và cầu nối Telegram. | Code CI gọn, kiểm soát chặt Production, và tự động điều tra/cảnh báo sự cố tiếng Việt theo thời gian thực. |
 
 Đồ án đã hoàn thành toàn bộ mục tiêu đề ra: xây dựng thành công một quy trình DevOps & GitOps tự động hóa hoàn toàn từ hạ tầng (Terraform) đến ứng dụng (GitHub Actions + Trivy + Docker Hub + ArgoCD + Observability) cho 11 microservices trên Amazon EKS v1.31.
 
@@ -723,15 +726,52 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 
 ## PHỤ LỤC: DANH MỤC MINH CHỨNG HỆ THỐNG
 
-*(Chèn ảnh chụp màn hình thực tế tương ứng vào các vị trí dưới đây khi hoàn thiện bản in/nộp)*
-
 1. **Hình P.1:** Giao diện Web cửa hàng thương mại điện tử **Online Boutique** truy cập qua AWS Load Balancer DNS.
-2. **Hình P.2:** Giao diện **ArgoCD UI** hiển thị trạng thái `Synced` và `Healthy` cho `root-app-prod`, `online-boutique-prod`, `online-boutique-dev`, `online-boutique-autoscaling`, `online-boutique-security`.
+
+   ![Giao diện Web Online Boutique](images/P1-online-boutique-ui.png)
+
+   ![Chi tiết sản phẩm và giỏ hàng Online Boutique](images/P1-online-boutique-ui-2.png)
+
+2. **Hình P.2:** Giao diện **ArgoCD UI** hiển thị trạng thái `Synced` và `Healthy` cho toàn bộ ứng dụng và thành phần nền tảng (`root-app-prod`, `online-boutique-prod`, `online-boutique-dev`, `online-boutique-autoscaling`, `online-boutique-security`, `k8sgpt-operator`, `k8sgpt-analyzer-config`, `holmesgpt`).
+
+   ![Giao diện ArgoCD UI](images/P2-argocd-ui.png)
+
 3. **Hình P.3:** Sơ đồ luồng chạy **GitHub Actions CI/CD** (`ci-cd.yaml`) hiển thị 3 jobs phụ thuộc (`detect-changes` → `build-test-push` → `update-gitops-dev`) hoàn tất màu xanh.
-4. **Hình P.4:** Tab **GitHub Actions Artifacts** hiển thị danh sách báo cáo quét lỗ hổng **Trivy** (`trivy-report-<service>`, lưu trữ 14 ngày) và kết quả đẩy image lên **Docker Hub** (`ducthinhahihi`).
-5. **Hình P.5:** Cấu hình **GitHub Environments** (`development` và `production` có Required Reviewers) cùng lịch sử chạy workflow `promote-prod.yaml`.
-6. **Hình P.6:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM/Network) từ Prometheus và Logs từ Loki.
-7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng các Managed Node Groups ở trạng thái `Active`.
+
+   ![GitHub Actions CI/CD Pipeline](images/P3-github-actions-cicd.png)
+
+4. **Hình P.4:** Tab **GitHub Actions Artifacts** hiển thị báo cáo quét lỗ hổng **Trivy** (`trivy-report-<service>`, lưu trữ 14 ngày) và kết quả đẩy image lên **Docker Hub** (`ducthinhahihi`).
+
+   ![GitHub Actions Trivy Artifacts](images/P4-trivy-artifacts-dockerhub.png)
+
+   ![Docker Hub Repositories](images/P4-trivy-artifacts-dockerhub-2.png)
+
+5. **Hình P.5:** Cấu hình **GitHub Environments** (`development` và `production` có Required Reviewers) cùng cơ chế kiểm duyệt `promote-prod.yaml`.
+
+   ![GitHub Environments](images/P5-github-environments.png)
+
+6. **Hình P.6:** Giao diện **Grafana Dashboard** hiển thị trực quan Metrics (CPU/RAM) từ Prometheus và Logs tập trung từ Loki.
+
+   ![Grafana Dashboard Metrics](images/P6-grafana-dashboard.png)
+
+   ![Grafana Explore Loki Logs](images/P6-grafana-loki-logs.png)
+
+7. **Hình P.7:** Giao diện **AWS EKS Console** (`us-east-1`) hiển thị cụm `online-boutique-prod` v1.31 cùng Managed Node Group ở trạng thái `Active`.
+
+   ![AWS EKS Console](images/P7-aws-eks-console.png)
+
 8. **Hình P.8:** Kết quả chẩn đoán sự cố tự động của **K8sGPT Operator + Google Gemini** qua lệnh `kubectl get results -n k8sgpt-operator-system -o yaml`.
-9. **Hình P.9:** Kết quả điều tra nguyên nhân gốc rễ đa nguồn (Alertmanager + Prometheus + Loki) của **HolmesGPT** khi phân tích sự cố dịch vụ.
-10. **Hình P.10:** Ảnh chụp màn hình tin nhắn cảnh báo tức thời từ **Alertmanager** và báo cáo **RCA của HolmesGPT** trên ứng dụng **Telegram Bot**.
+
+   ![Kết quả phân tích K8sGPT Operator](images/P8-k8sgpt-results.png)
+
+9. **Hình P.9:** Kết quả điều tra đa nguồn (Kubernetes + Prometheus + Loki) bằng tiếng Việt của **HolmesGPT** thông qua `/api/chat`.
+
+   ![Kết quả điều tra đa nguồn HolmesGPT (Phần 1)](images/P9-holmesgpt-rca.png)
+
+   ![Kết quả điều tra đa nguồn HolmesGPT (Phần 2)](images/imagesP9-holmesgpt-rca-2.png)
+
+10. **Hình P.10:** Ảnh chụp màn hình cảnh báo và báo cáo phân tích tiếng Việt từ **HolmesGPT AI** và **K8sGPT AI** gửi về ứng dụng **Telegram Bot** (`telegram-bot-secret`).
+
+    ![Telegram Bot báo cáo HolmesGPT RCA](images/P10-telegram-holmesgpt.png)
+
+    ![Telegram Bot cảnh báo K8sGPT tiếng Việt](images/P10-telegram-k8sgpt.png)
