@@ -12,7 +12,11 @@
 
 | Thông tin đồ án | Chi tiết |
 | :--- | :--- |
-| **Môn học / Chuyên ngành** | Công nghệ DevOps — Mạng máy tính & Truyền thông dữ liệu |
+| **Môn học** | Công nghệ DevOps và ứng dụng |
+| **Lớp** | `NT548.R12` (Học kỳ 1, Năm học 2026–2027) |
+| **Giảng viên hướng dẫn** | Lê Anh Tuấn (Mã GV: `80523`) |
+| **Nhóm thực hiện** | Nhóm 10 |
+| **Thành viên nhóm** | Nguyễn Trường Quang — MSSV: `23521289`<br>Nguyễn Bá Thiện — MSSV: `23521480`<br>Đào Đức Thịnh — MSSV: `23521495` |
 | **Nền tảng Cloud** | Amazon Web Services (`us-east-1` — N. Virginia) |
 | **Hệ thống điều phối** | Amazon EKS v1.31 + ArgoCD (GitOps App-of-Apps) |
 | **Container Registry** | Docker Hub (`ducthinhahihi/online-boutique-<service-name>`) |
@@ -52,6 +56,7 @@
   - [6.1. Kịch bản kiểm thử luồng CI/CD End-to-End và kiểm thử chịu tải (`loadgenerator`)](#61-kịch-bản-kiểm-thử-luồng-cicd-end-to-end-và-kiểm-thử-chịu-tải-loadgenerator)
   - [6.2. Các sự cố thực tế trong quá trình triển khai trên AWS EKS](#62-các-sự-cố-thực-tế-trong-quá-trình-triển-khai-trên-aws-eks)
   - [6.3. Tổng hợp các cải tiến kỹ thuật & Hướng phát triển mở rộng](#63-tổng-hợp-các-cải-tiến-kỹ-thuật--hướng-phát-triển-mở-rộng)
+- [TÀI LIỆU THAM KHẢO](#tài-liệu-tham-khảo)
 - [PHỤ LỤC: DANH MỤC MINH CHỨNG HỆ THỐNG](#phụ-lục-danh-mục-minh-chứng-hệ-thống)
 
 ---
@@ -68,6 +73,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 3. **CI/CD an toàn (DevSecOps):** Xây dựng pipeline GitHub Actions thông minh chỉ build những microservice thay đổi (`dorny/paths-filter`), quét lỗ hổng container bằng **Trivy** (chặn pipeline bằng `exit-code: '1'` nếu phát hiện lỗ hổng mức `CRITICAL`), đẩy image lên **Docker Hub** (`ducthinhahihi/online-boutique-<service-name>`), và tự động cập nhật tag sang GitOps Repo.
 4. **Triển khai liên tục theo mô hình Pull-based (GitOps):** Sử dụng **ArgoCD** với mô hình `App-of-Apps` và `ApplicationSet` kết hợp **Kustomize** để đồng bộ tự động cả môi trường `dev` và `prod`, kèm khả năng tự phục hồi (`selfHeal`) và tự dọn tài nguyên thừa (`prune`).
 5. **Bảo mật & Giám sát toàn diện:** Cô lập tầng dữ liệu (`redis-cart`) bằng `NetworkPolicy`, tự động co giãn tải với `HPA`, và giám sát tập trung Metrics + Logs qua **Prometheus, Grafana, Loki**.
+6. **Tự động hóa vận hành thông minh (AIOps & ChatOps):** Tích hợp bộ đôi **K8sGPT Operator** và **HolmesGPT** kết nối **Google Gemini API** để tự động quét lỗi cấu hình, điều tra nguyên nhân gốc rễ đa nguồn (Logs + Metrics + Alerts) bằng tiếng Việt và gửi cảnh báo tức thời qua **Telegram Bot**.
 
 ---
 
@@ -93,7 +99,7 @@ Trong kỷ nguyên điện toán đám mây, các hệ thống thương mại đ
 - **GitOps & ArgoCD:** Phương pháp lấy **Git làm nguồn chân lý duy nhất (Single Source of Truth)**. Thay vì CI dùng `kubectl apply` đẩy thẳng vào cluster (Push-based, dễ lộ kubeconfig), ArgoCD chạy bên trong EKS sẽ chủ động kéo cấu hình từ Git (Pull-based), phát hiện lệch trạng thái (`OutOfSync`) và đồng bộ hóa an toàn.
 - **DevSecOps với Trivy:** Tích hợp kiểm tra bảo mật ngay trong giai đoạn CI (`aquasecurity/trivy-action@0.35.0`), quét các thư viện hệ điều hành (`os`) và thư viện ứng dụng (`library`) bên trong Docker image để phát hiện và chặn CVE mức `CRITICAL` trước khi cho phép đẩy lên Registry.
 - **Observability (Prometheus, Grafana, Loki):** Kết hợp bộ ba trụ cột giám sát: **Prometheus** thu thập chỉ số (Metrics) theo mô hình pull, **Loki + Promtail** thu thập nhật ký (Logs) từ các Pod, và **Grafana** trực quan hóa hợp nhất trên một giao diện Dashboard.
-- **AIOps trong vận hành Kubernetes (K8sGPT Operator & LLM):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-3.5-flash-lite`) kết hợp các bộ phân tích xác định (Deterministic Analyzers) để tự động phát hiện, ẩn danh hóa dữ liệu cụm (`anonymized: true`) và giải thích nguyên nhân gốc rễ (Root Cause Analysis) cùng hướng khắc phục cho các sự cố Pod/Deployment/Service/HPA theo thời gian thực.
+- **AIOps & ChatOps trong vận hành Kubernetes (K8sGPT Operator, HolmesGPT & Telegram):** Ứng dụng trí tuệ nhân tạo (Google Gemini `gemini-3.5-flash-lite`) kết hợp bộ đôi công cụ bổ trợ: **K8sGPT Operator** (quét định kỳ bằng Deterministic Analyzers, ẩn danh hóa dữ liệu cụm `anonymized: true` và giải thích lỗi cấu hình K8s) và **HolmesGPT** (điều tra sự cố đa nguồn theo cảnh báo Alertmanager bằng cách đối chiếu đồng thời Kubernetes Events, Prometheus Metrics và Loki Logs), sau đó tự động gửi báo cáo nguyên nhân gốc rễ (RCA) bằng tiếng Việt cùng đề xuất lệnh `kubectl` qua kênh **ChatOps Telegram Bot**.
 
 ---
 
@@ -133,6 +139,7 @@ flowchart LR
     AIOPS -->|"Anonymized Prompt"| GEMINI
     HOLMES -->|"Multi-source RCA"| GEMINI
     AIOPS -->|"ServiceMonitor Metrics"| OBS
+    AIOPS -->|"Notifier (VN)"| TG
     OBS -->|"HTML Alerts"| TG
     HOLMES -->|"RCA & Fix Report"| TG
     USER["End User"] -->|"HTTP :80"| ELB -->|"Route Traffic"| NODES
@@ -523,6 +530,7 @@ flowchart LR
     K8SGPT -->|"Anonymize = true"| GEMINI
     HOLMES -->|"Correlate Context"| GEMINI
     GEMINI -->|"AI Explanation"| RESULT
+    K8SGPT -->|"Notifier (VN)"| TG
     HOLMES -->|"RCA & Fix Commands"| TG
     K8SGPT -->|"ServiceMonitor (k8sgpt_results_by_type)"| PROM
     PROM --> GRAF
@@ -710,17 +718,29 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 
 | Giai đoạn | Thách thức / Hạn chế ban đầu | Giải pháp cải tiến đã áp dụng | Giá trị mang lại |
 | :--- | :--- | :--- | :--- |
-| **1. Tổ chức mã nguồn** | Repo gốc gộp chung app, Helm, Terraform GCP, Istio gây nhiễu và dễ kích hoạt CI sai. | Tách biệt **2 Repository độc lập** (`online-boutique-app` và `online-boutique-gitops`) kèm Monorepo tổng hợp. | Tránh vòng lặp CI vô tận, tách bạch quyền Developer và Platform Engineer. |
+| **1. Tổ chức mã nguồn** | Repo gốc gộp chung app, Helm, Terraform GCP, Istio gây nhiễu và dễ kích hoạt CI sai. | Tách biệt **2 Repository độc lập** (`online-boutique-app` và `online-boutique-gitops`). | Tránh vòng lặp CI vô tận, tách bạch quyền Developer và Platform Engineer. |
 | **2. Tuân thủ SCP & Hạ tầng AWS** | Chính sách SCP chặn `iam:CreateRole`, `s3:GetBucketObjectLockConfiguration` và `AL2023` chặn IMDSv2 hop limit. | Tối ưu hóa phân quyền theo SCP: loại bỏ module `iam`, tái sử dụng `LabRole`, cấu hình S3 qua `aws s3api`, nâng `HttpPutResponseHopLimit = 2` trong `bootstrap-cluster.sh`. | Triển khai EKS v1.31 + `aws-ebs-csi-driver` thành công 100% và tuân thủ chặt chính sách bảo mật AWS. |
 | **3. Container Registry & Node** | 11 kho ECR phụ thuộc credentials AWS tạm thời theo phiên; 3 node `t3.medium` thiếu tài nguyên khi chạy full-stack. | Chuyển sang **Docker Hub** (`ducthinhahihi/online-boutique-*`), dùng `frontend` `LoadBalancer`, nâng cấp Node Group lên `4x t3.large`. | CI độc lập với session token tạm thời; đủ 8 vCPU / 32 GiB RAM cho cả Dev, Prod, Monitoring & AIOps. |
 | **4. Tái cấu trúc CI/CD & AIOps** | File `ci.yaml` đơn lẻ lặp logic, chưa lưu vết Trivy, thiếu cơ chế duyệt Prod; công cụ AIOps ban đầu phản hồi tiếng Anh và tách rời Telegram. | Xây dựng **Composite Action** (`build-and-scan`), tách 3 jobs (`ci-cd.yaml`), lưu **Trivy Artifacts** (14 ngày), thêm `promote-prod.yaml` với **GitHub Environments**; tích hợp **K8sGPT + HolmesGPT tiếng Việt** và cầu nối Telegram. | Code CI gọn, kiểm soát chặt Production, và tự động điều tra/cảnh báo sự cố tiếng Việt theo thời gian thực. |
 
-Đồ án đã hoàn thành toàn bộ mục tiêu đề ra: xây dựng thành công một quy trình DevOps & GitOps tự động hóa hoàn toàn từ hạ tầng (Terraform) đến ứng dụng (GitHub Actions + Trivy + Docker Hub + ArgoCD + Observability) cho 11 microservices trên Amazon EKS v1.31.
+Đồ án đã hoàn thành toàn bộ 6 mục tiêu đề ra: xây dựng thành công một quy trình DevOps & GitOps tự động hóa hoàn toàn từ hạ tầng (Terraform), ứng dụng (GitHub Actions + Trivy + Docker Hub + ArgoCD + Observability) đến hệ thống vận hành thông minh **AIOps (K8sGPT + HolmesGPT tiếng Việt) và ChatOps Telegram** cho 11 microservices trên Amazon EKS v1.31.
 
 **Hướng phát triển mở rộng trong tương lai:**
 - **Service Mesh (Istio / Linkerd):** Bổ sung mã hóa mTLS tự động giữa 11 microservices, quản lý traffic nâng cao và Distributed Tracing (Jaeger/Tempo).
 - **Quản lý bí mật chuyên sâu (External Secrets Operator):** Tích hợp AWS Secrets Manager / HashiCorp Vault để đồng bộ biến môi trường nhạy cảm vào Kubernetes Secrets tự động.
 - **Triển khai nâng cao (Canary / Blue-Green Deployment):** Kết hợp **Argo Rollouts** để kiểm soát tỷ lệ chuyển lưu lượng người dùng dần dần sang phiên bản mới và tự động rollback nếu tỷ lệ lỗi HTTP 5xx tăng cao.
+
+---
+
+## TÀI LIỆU THAM KHẢO
+
+1. Google Cloud Platform, *Online Boutique — Cloud-First Microservices Demo Application*, GitHub Repository (`GoogleCloudPlatform/microservices-demo`).
+2. Amazon Web Services, *Amazon EKS User Guide (Kubernetes v1.31 & Managed Node Groups)*, AWS Documentation.
+3. HashiCorp, *Terraform AWS Provider & Remote State Management Documentation*.
+4. Argo Project (CNCF), *Argo CD — Declarative GitOps CD for Kubernetes (App-of-Apps & ApplicationSet)*.
+5. Aqua Security, *Trivy — Comprehensive Vulnerability Scanner for Containers*, GitHub Documentation.
+6. Prometheus & Grafana Labs, *kube-prometheus-stack & Grafana Loki Documentation*.
+7. CNCF Sandbox Projects, *K8sGPT Operator* (`docs.k8sgpt.ai`) & *HolmesGPT* (`github.com/robusta-dev/holmesgpt`).
 
 ---
 
@@ -768,7 +788,7 @@ Bảng dưới đây tóm tắt lộ trình tiến hóa và các cải tiến k�
 
    ![Kết quả điều tra đa nguồn HolmesGPT (Phần 1)](images/P9-holmesgpt-rca.png)
 
-   ![Kết quả điều tra đa nguồn HolmesGPT (Phần 2)](images/imagesP9-holmesgpt-rca-2.png)
+   ![Kết quả điều tra đa nguồn HolmesGPT (Phần 2)](images/P9-holmesgpt-rca-2.png)
 
 10. **Hình P.10:** Ảnh chụp màn hình cảnh báo và báo cáo phân tích tiếng Việt từ **HolmesGPT AI** và **K8sGPT AI** gửi về ứng dụng **Telegram Bot** (`telegram-bot-secret`).
 
