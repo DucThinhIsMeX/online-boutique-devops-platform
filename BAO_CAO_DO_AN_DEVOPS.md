@@ -569,7 +569,10 @@ spec:
 ```
 
 2. **Tự động mở rộng tải với HPA (`platform/autoscaling/hpa.yaml`):**
-   - Triển khai `HorizontalPodAutoscaler` (`autoscaling/v2`) kết hợp cùng `metrics-server` cho 2 service chịu tải cao nhất là `frontend` và `checkoutservice`, tự động scale từ `minReplicas: 2` lên `maxReplicas: 6` khi CPU vượt `70%` hoặc Memory vượt `80%`.
+   - Triển khai `HorizontalPodAutoscaler` (`autoscaling/v2`) kết hợp cùng `metrics-server` cho toàn bộ **10 stateless microservices phục vụ traffic** trong namespace `online-boutique` (ngưỡng kích hoạt khi CPU vượt `70%` hoặc Memory vượt `80%`):
+     - **4 service trọng yếu (`frontend`, `checkoutservice`, `cartservice`, `productcatalogservice`):** Tự động scale từ `minReplicas: 2` lên `maxReplicas: 6`.
+     - **6 service backend còn lại (`currencyservice`, `paymentservice`, `shippingservice`, `emailservice`, `recommendationservice`, `adservice`):** Tự động scale từ `minReplicas: 1` lên `maxReplicas: 4`.
+   - *(Riêng `redis-cart` là thành phần lưu trạng thái bằng `emptyDir` và `loadgenerator` là công cụ giả lập tải kiểm thử nên giữ cố định `1` replica).*
 
 ---
 

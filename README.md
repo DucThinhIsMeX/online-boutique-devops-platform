@@ -66,7 +66,7 @@ flowchart LR
   - Quét lỗ hổng container bằng **Trivy** (`severity: CRITICAL`, `exit-code: 1`), lưu báo cáo làm **GitHub Artifacts** (14 ngày).
   - Phân tách rõ luồng `pull_request` (chỉ kiểm thử), `push main` (deploy tự động lên `development`) và `promote-prod.yaml` (duyệt thủ công qua **GitHub Environments** có Required Reviewers).
 - **GitOps Pull-based (`online-boutique-gitops`):** **ArgoCD** quản lý toàn bộ vòng đời ứng dụng và hạ tầng qua mô hình `App-of-Apps` + `ApplicationSet` (`dev` & `prod` overlays với Kustomize), bật `selfHeal` và `prune`.
-- **Bảo mật & Tự động mở rộng:** Cô lập tầng dữ liệu `redis-cart` bằng **Kubernetes `NetworkPolicy`** (`redis-cart-allow-only-cartservice`), tự động scale `frontend` và `checkoutservice` (`2 → 6` replicas) qua **HPA**.
+- **Bảo mật & Tự động mở rộng:** Cô lập tầng dữ liệu `redis-cart` bằng **Kubernetes `NetworkPolicy`** (`redis-cart-allow-only-cartservice`), tự động scale toàn bộ **10 stateless microservices phục vụ traffic** qua **HPA** (`2 → 6` replicas cho 4 service trọng yếu và `1 → 4` replicas cho 6 service backend còn lại).
 - **Observability & Bộ đôi AIOps tiếng Việt:**
   - **Prometheus + Alertmanager + Loki + Promtail + Grafana** thu thập hợp nhất Metrics, Logs và cảnh báo cụm.
   - **K8sGPT Operator** (`language: vietnamese`, `anonymized: true`) + CronJob `k8sgpt-telegram-notifier` tự động quét lỗi cấu hình K8s và gửi hướng dẫn xử lý tiếng Việt về Telegram.
