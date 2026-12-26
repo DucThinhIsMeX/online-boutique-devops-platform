@@ -37,8 +37,6 @@ kubectl rollout status deployment/ebs-csi-controller -n kube-system --timeout=12
 echo "==> Adding Helm repositories..."
 helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
 helm repo add argo https://argoproj.github.io/argo-helm
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo add grafana https://grafana.github.io/helm-charts
 helm repo update
 
 echo "==> Installing Metrics Server (required for HPA)..."
@@ -53,20 +51,9 @@ helm upgrade --install argocd argo/argo-cd \
   --set server.service.type=LoadBalancer \
   --wait
 
-echo "==> Installing Monitoring Stack (kube-prometheus-stack & loki-stack)..."
-kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
-helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
-  --namespace monitoring \
-  -f "${REPO_ROOT}/platform/monitoring/kube-prometheus-stack-values.yaml" \
-  --wait
-
-helm upgrade --install loki grafana/loki-stack \
-  --namespace monitoring \
-  -f "${REPO_ROOT}/platform/monitoring/loki-stack-values.yaml" \
-  --wait
-
-echo "==> Applying ArgoCD Root App (App-of-Apps)..."
-kubectl apply -f "${REPO_ROOT}/clusters/prod/root-app.yaml"
+echo "==> Applying ArgoCD AppProject and Production Application..."
+kubectl apply -f "${REPO_ROOT}/platform/argocd/appproject.yaml"
+kubectl apply -f "${REPO_ROOT}/clusters/prod/online-boutique-prod.yaml"
 
 echo ""
 echo "==========================================================================="
@@ -79,7 +66,4 @@ echo "  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.
 echo ""
 echo "Online Boutique Frontend URL:"
 echo "  kubectl get svc frontend -n online-boutique"
-echo ""
-echo "Grafana UI (port-forward):"
-echo "  kubectl port-forward svc/prometheus-grafana -n monitoring 3000:80"
 echo "==========================================================================="

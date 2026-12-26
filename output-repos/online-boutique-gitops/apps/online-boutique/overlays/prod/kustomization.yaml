@@ -6,6 +6,8 @@ namespace: online-boutique
 resources:
   - namespace.yaml
   - ../../base
+  - hpa.yaml
+  - redis-networkpolicy.yaml
 
 patches:
   - path: frontend-lb-patch.yaml

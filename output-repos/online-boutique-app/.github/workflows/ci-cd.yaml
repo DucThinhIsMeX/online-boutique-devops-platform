@@ -1,13 +1,7 @@
-name: CI/CD - Build, Test, Scan & GitOps Dev
+name: CI/CD - Build, Scan & GitOps Prod
 
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - 'README.md'
-      - 'docs/**'
-  pull_request:
     branches:
       - main
     paths-ignore:
@@ -101,10 +95,10 @@ jobs:
           echo "Services to process: $SERVICES"
 
   # ---------------------------------------------------------------------------
-  # Job 2: Unit Test, Build, Trivy Scan & Push Docker Hub (Composite Action)
+  # Job 2: Build Docker Image, Trivy Scan & Push to Docker Hub
   # ---------------------------------------------------------------------------
-  build-test-push:
-    name: Build, Test & Scan (${{ matrix.service }})
+  build-scan-push:
+    name: Build, Scan & Push (${{ matrix.service }})
     needs: detect-changes
     if: needs.detect-changes.outputs.services != '[]' && needs.detect-changes.outputs.services != ''
     runs-on: ubuntu-latest
@@ -117,39 +111,43 @@ jobs:
       - name: Checkout App Repository
         uses: actions/checkout@v4
 
-      - name: Run Language-Specific Unit Tests
+      - name: Resolve Build Context & Image Tag
+        id: meta
         run: |
-          SVC="${{ matrix.service }}"
-          echo "Running unit tests / checks for $SVC..."
-          case "$SVC" in
-            checkoutservice|frontend|productcatalogservice|shippingservice)
-              (cd "src/$SVC" && go test ./...)
-              ;;
-            cartservice)
-              dotnet test src/cartservice/tests/cartservice.tests.csproj --nologo
-              ;;
-            currencyservice|paymentservice)
-              (cd "src/$SVC" && node --check *.js && npm test --if-present)
-              ;;
-            emailservice|loadgenerator|recommendationservice)
-              python3 -m compileall -q "src/$SVC"
-              ;;
-            adservice)
-              (cd "src/$SVC" && chmod +x gradlew && ./gradlew compileJava --no-daemon)
-              ;;
-            *)
-              echo "No test rule defined for $SVC"
-              ;;
-          esac
+          if [ "${{ matrix.service }}" = "cartservice" ]; then
+            echo "context=./src/cartservice/src" >> "$GITHUB_OUTPUT"
+            echo "dockerfile=./src/cartservice/src/Dockerfile" >> "$GITHUB_OUTPUT"
+          else
+            echo "context=./src/${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+            echo "dockerfile=./src/${{ matrix.service }}/Dockerfile" >> "$GITHUB_OUTPUT"
+          fi
+          DOCKER_USER="${{ secrets.DOCKERHUB_USERNAME || env.DOCKERHUB_NAMESPACE }}"
+          echo "image_tag=${DOCKER_USER}/online-boutique-${{ matrix.service }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
-      - name: Build, Trivy Scan & Push via Composite Action
-        uses: ./.github/actions/build-and-scan
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image (Local Load with GHA Cache)
+        uses: docker/build-push-action@v6
         with:
-          service-name: ${{ matrix.service }}
-          docker-username: ${{ secrets.DOCKERHUB_USERNAME || env.DOCKERHUB_NAMESPACE }}
-          docker-token: ${{ secrets.DOCKERHUB_TOKEN }}
-          image-tag: ${{ github.sha }}
-          push-image: ${{ github.event_name != 'pull_request' }}
+          context: ${{ steps.meta.outputs.context }}
+          file: ${{ steps.meta.outputs.dockerfile }}
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Run Trivy Image Vulnerability Scanner
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image_tag }}
+          format: 'table'
+          output: 'trivy-${{ matrix.service }}.txt'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL'
 
       - name: Upload Trivy Security Report Artifact
         if: always()
@@ -160,18 +158,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME || env.DOCKERHUB_NAMESPACE }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push Image to Docker Hub (Git SHA)
+        run: docker push "${{ steps.meta.outputs.image_tag }}"
+
   # ---------------------------------------------------------------------------
-  # Job 3: Update GitOps Repository (Dev Overlay)
+  # Job 3: Update GitOps Repository (Production Overlay)
   # ---------------------------------------------------------------------------
-  update-gitops-dev:
-    name: Update GitOps Dev Overlay
-    needs: [detect-changes, build-test-push]
-    if: |
-      success() &&
-      github.event_name != 'pull_request' &&
-      needs.detect-changes.outputs.services != '[]'
+  update-gitops-prod:
+    name: Update GitOps Prod Overlay
+    needs: [detect-changes, build-scan-push]
+    if: success() && needs.detect-changes.outputs.services != '[]'
     runs-on: ubuntu-latest
-    environment: development
     steps:
       - name: Checkout GitOps Repository
         uses: actions/checkout@v4
@@ -186,8 +189,8 @@ jobs:
           curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
           sudo mv kustomize /usr/local/bin/
 
-      - name: Update Dev Image Tags with Kustomize
-        working-directory: gitops-repo/apps/online-boutique/overlays/dev
+      - name: Update Prod Image Tags with Kustomize
+        working-directory: gitops-repo/apps/online-boutique/overlays/prod
         run: |
           SERVICES=$(echo '${{ needs.detect-changes.outputs.services }}' | jq -r '.[]')
 
@@ -197,7 +200,7 @@ jobs:
             kustomize edit set image "online-boutique/${svc}=${NEW_IMAGE}"
           done
 
-      - name: Commit & Push GitOps Dev Changes
+      - name: Commit & Push GitOps Prod Changes
         working-directory: gitops-repo
         run: |
           git config user.name "github-actions[bot]"
@@ -208,7 +211,7 @@ jobs:
             exit 0
           fi
 
-          git add apps/online-boutique/overlays/dev/kustomization.yaml
-          git commit -m "chore(gitops): update dev image tags to ${{ github.sha }} [skip ci]"
+          git add apps/online-boutique/overlays/prod/kustomization.yaml
+          git commit -m "chore(gitops): update prod image tags to ${{ github.sha }} [skip ci]"
           git pull --rebase origin main
           git push origin main

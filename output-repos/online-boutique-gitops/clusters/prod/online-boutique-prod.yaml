@@ -1,19 +1,19 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: root-app-prod
+  name: online-boutique-prod
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: online-boutique
   source:
     repoURL: https://github.com/DucThinhIsMeX/online-boutique-gitops.git
     targetRevision: main
-    path: platform/argocd
+    path: apps/online-boutique/overlays/prod
   destination:
     server: https://kubernetes.default.svc
-    namespace: argocd
+    namespace: online-boutique
   syncPolicy:
     automated:
       prune: true
